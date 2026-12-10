@@ -4,6 +4,9 @@ import os
 # outside the sandbox, Mesa's software renderer inside it), so the twin's default scene takes its fast path and
 # tests/_gl_oracle.py (MuJoCo's own renderer, the second ruler) can run. A caller-set MUJOCO_GL still wins.
 os.environ.setdefault("MUJOCO_GL", "egl")
+# WHY Agg: the gallery examples end in plt.show() (every card is a figure); tests run them, and an interactive backend
+# would open a window and block the run.
+os.environ.setdefault("MPLBACKEND", "Agg")
 
 import pytest  # noqa: E402
 

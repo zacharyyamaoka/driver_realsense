@@ -45,13 +45,15 @@ realsense = "driver_realsense"
 [dependency-groups]
 # WHY like_keras in dev only (rung D3, examples/plot_02_like_keras_component.py): the driver never imports it; the
 # example and its test show the part as a like_keras component. Its `robot` extra is what like_keras.part needs.
-dev = ["pytest>=8", "like_keras[robot]", "robot-models-lib[mujoco]>=0.7.0"]
+# WHY matplotlib in dev too: tests run the gallery examples (tests/test_like_keras_example.py), which end in a figure.
+dev = ["pytest>=8", "like_keras[robot]", "robot-models-lib[mujoco]>=0.7.0", "matplotlib>=3.9"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
 docs = [
     "mkdocs>=1.6,<2",          # 2.0 drops plugins; stay on 1.x until Zensical
     "mkdocs-material>=9.7,<10",
     "mkdocstrings[python]>=0.29",
     "mkdocs-gallery>=0.10",
+    "matplotlib>=3.9",         # gallery examples draw their result (every card needs a picture)
     "pillow>=11",              # mkdocs-gallery makes the card thumbnails with it
 ]
 

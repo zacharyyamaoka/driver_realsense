@@ -15,9 +15,9 @@ schema id `intel_rgbd.depth_capture/1` (files on /archive carry it).
 | `src/intel_rgbd/__init__.py` | `2ea054291` | `src/driver_realsense/__init__.py` | exports the option API, `RealsenseConfig`, `open_camera` |
 | `src/intel_rgbd/records.py` | `9325f2ee3` | `src/driver_realsense/records.py` | `RealsenseConfig = RgbdConfig` alias |
 | `src/intel_rgbd/real.py` | `ea6ea7faa` | `src/driver_realsense/real.py` | `model=` keyword + model check; `conf_get/conf_set/conf_options`; colour-sensor fallback for a one-module camera; `description.kind` from the device's model word |
-| `src/intel_rgbd/twin.py` | `2ea054291` | `src/driver_realsense/twin.py` | `model=` keyword; option table; `start/apply` push through it in the real order; `conf_get/conf_set/conf_options`; reset reverts the table |
-| `src/intel_rgbd/isp.py` | `76fc593cc` | `src/driver_realsense/isp.py` | none |
-| `src/intel_rgbd/mujoco_scene.py` | `9325f2ee3` | `src/driver_realsense/mujoco_scene.py` | none |
+| `src/intel_rgbd/twin.py` | `2ea054291` | `src/driver_realsense/twin.py` | became `firmware_twin.py` (passes 2-3 below); `twin.py` is an alias module |
+| `src/intel_rgbd/isp.py` | `76fc593cc` | `src/driver_realsense/isp.py` | `color_pipeline` split (`develop_color`, pass 3); made fast, byte-identical (pass 4) |
+| `src/intel_rgbd/mujoco_scene.py` | `9325f2ee3` | `src/driver_realsense/mujoco_scene.py` | rewritten over robot_models' `MujocoScene` (passes 3-4) |
 | `src/intel_rgbd/scenes/sort_cell.xml` | `76fc593cc` | `src/driver_realsense/scenes/sort_cell.xml` | none |
 | `src/intel_rgbd/verify.py` | `76fc593cc` | `src/driver_realsense/verify.py` | none |
 | `src/intel_rgbd/depth_capture.py` | `b1c67bad1` | `src/driver_realsense/depth_capture.py` | schema id kept (see above) |
@@ -40,8 +40,8 @@ schema id `intel_rgbd.depth_capture/1` (files on /archive carry it).
 
 **Not lifted:** `pyproject.toml` / `uv.lock` (rewritten for this package), `out/gallery/` (16 MB of generated frames,
 untracked in bam_ws), `dist/`. The bam_ws shared camera package (calibrated model + OpenGL pose renderer) was used
-through a `[tool.uv.sources]` path until 2026-12-10, then dropped: robot_models 0.6.0's `PinholeCameraModel` +
-`MujocoScene` replace it (docs/peps/0003), and GitHub CI could not fetch a path into private bam_ws.
+through a `[tool.uv.sources]` path until 2026-12-10, then dropped: robot_models' `PinholeCameraModel` +
+`MujocoScene` replace it (0.6.0, now 0.7.0) (docs/peps/0003), and GitHub CI could not fetch a path into private bam_ws.
 
 **New here (not in bam_ws):** `options.py`, `driver.py`, `protocol.py`, `dora_node.py`, `gateway.py` and `cli.py`
 (the last two from robotparts `templates/dora_driver/example_driver/` at robotparts HEAD
@@ -79,3 +79,21 @@ From Zach's seven decisions (coordinator brief, 2026-12-10). Nothing was lifted;
   path dependency is gone from pyproject, uv.lock, src, tests and docs.
 - New: `part.py` (`RealSenseCameraPart`), `examples/plot_02_like_keras_component.py`, `tests/test_driver_rulers.py`,
   `tests/test_like_keras_example.py`, `tests/_ray_oracle.py` (the scene tests' ruler, replacing the OpenGL one).
+
+## Pass 4 (2026-12-10): robot_models 0.7.0, the fast ISP, gallery figures — the current state
+
+- **Physics:** robot_models 0.7.0 at git rev `85069a7` (`pyproject.toml` `[tool.uv.sources]`). The twin is
+  `FirmwareTwin(scene=..., model=..., product=...)`: `model=` a `PinholeCameraModel` (a same-aspect calibration streams
+  through its `scaled_to`), `scene=` a robot_models `Scene`, default `OwnedMujocoScene` over robot_models' `MujocoScene`
+  (OpenGL when a context exists, e.g. `MUJOCO_GL=egl`, else a threaded CPU ray cast). `place_bodies` is gone
+  (robot_models places the world).
+- **ISP:** `isp.develop_color` / `depth_pipeline` run the same float32 operations in the same order, in place and in
+  cache-sized row blocks; `estimate_white_balance_k` reads a once-computed gains table. Every output byte is the old
+  one's (`tests/test_isp_parity.py` against `tests/_isp_reference.py`, the frozen ab057b1 module).
+- **Frame times** (640x480, load average 41-63 on 24 threads): the ISP 16-21 ms CPU (was 18-35), 10-15 ms of it the
+  noise draws it must make to keep its bytes; the whole frame with the MuJoCo scene 24-39 ms process CPU (was 36-48);
+  25-30 fps wall at 30 configured. 1280x720: the ISP 46-49 ms CPU (was 67-83). Ruler: `tests/test_twin_cpu_budget.py`.
+- **Gallery:** from package_template 6973038 + ce236f3: `tools/mkdocs_hooks/gallery_cards.py` (an example with no
+  figure fails the strict build), the card CSS, `mkdocs.yml` gallery settings (`FileNameSortKey`, 800x500 thumbnails,
+  `00_vendor_only.py` and `capture_gallery.py` kept out: both need the device), matplotlib in the docs group. Both
+  examples end in a figure; `tests/test_docs_build.py` runs `mkdocs build --strict`.

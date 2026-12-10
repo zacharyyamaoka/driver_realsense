@@ -23,6 +23,17 @@ tags: [decision]
 > MuJoCo sort cell moved onto robot_models' `MujocoWorld` + `MujocoScene` (option 3 below, done by robot_models'
 > own lane); `mujoco_scene.OwnedMujocoScene` keeps only the owned world's clock, its boot keyframe, a calibrated mount
 > and the fovy lens. The original record follows, with *plant* read as *model + scene*.
+>
+> **Where it stands (2026-12-10, end of day; robot_models 0.7.0 at git rev 85069a7).** The twin is
+> `FirmwareTwin(scene=..., model=..., product="D435")`: `model=` a `PinholeCameraModel` (a calibration at another
+> size of the same aspect streams through its `scaled_to`; another aspect is refused), `scene=` any robot_models
+> `Scene`, default `OwnedMujocoScene` (robot_models' `MujocoScene`: OpenGL when a context exists, e.g. `MUJOCO_GL=egl`,
+> else a threaded CPU ray cast; plus the scene file's illumination). The ISP was made fast without moving a byte
+> (`tests/test_isp_parity.py` against the frozen ab057b1 ISP). Frame cost at 640x480, load average 41-63 on 24
+> threads: the ISP 16-21 ms CPU (was 18-35), of which 10-15 ms are the noise draws a byte-identical ISP must make;
+> the whole frame with the MuJoCo scene 24-39 ms process CPU (was 36-48), 25-30 fps wall at 30 configured (was 23-27,
+> 6.7 at the worst). The load-independent ruler is `tests/test_twin_cpu_budget.py`; the wall-clock 30 fps tests still
+> miss under heavy load.
 
 ## Context
 
@@ -44,7 +55,7 @@ written as a class with mutable fields. Zach, 2026-12-10 (his chat, relayed verb
    the scene, the frame clock and the noise generator (amended: it was one `Plant` protocol).
 3. **Move the MuJoCo scene into robot_models now.** Right destination, but this lane may not edit robot_models
    (only the moteus lane may); kept behind the plug and marked instead. (Amended: robot_models 0.6.0 took it as
-   `MujocoWorld` + `MujocoScene`, and this driver now uses those.)
+   `MujocoWorld` + `MujocoScene`, and this driver now uses those; 0.7.0 made them fast: OpenGL or a threaded ray cast.)
 
 ## Decision
 

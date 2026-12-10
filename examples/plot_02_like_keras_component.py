@@ -12,6 +12,9 @@ The scene and the depth stay the same; the colour mean drops because the camera'
 10 ms. ``tests/test_like_keras_example.py`` runs this file and holds those three facts.
 """
 
+# WHY a figure (Zach, /rate bad 2026-12-10: "please ensure that all the gallery thumbnails show something sensible"):
+# the gallery card is this example's last figure: the exposure step and what it did to the frames.
+import matplotlib.pyplot as plt
 import numpy as np
 import like_keras as lk
 from like_keras.data_recorder import DataRecorder
@@ -20,6 +23,8 @@ from robot_msgs.sensor import CameraSettings, RgbdFrame
 
 from driver_realsense import FirmwareTwin, IdealScene, RealsenseConfig
 from driver_realsense.part import RealSenseCameraPart
+
+plt.rcParams.update({"font.size": 12})
 
 # 1. physics (robot_models): what is in front of the lens. The twin's default optics: the ideal pinhole at the colour
 #    stream's size, with the D435's exposure response.
@@ -107,3 +112,20 @@ for stamp, frame in viewer.seen[:1] + viewer.seen[-1:]:
           f"mean {frame.color.data.mean():.1f}  |  depth {frame.depth.encoding} "
           f"median {np.median(frame.depth.data[frame.depth.data > 0]):.4f} m")
 part.close()
+
+frame_times_ms = [1e3 * stamp for stamp, _ in viewer.seen]
+setting_times_ms = [1e3 * stamp for topic, _, stamp in rows.rows if topic.endswith(".settings")]
+figure, (colour_axis, depth_axis) = plt.subplots(2, 1, figsize=(6.4, 4), sharex=True, constrained_layout=True)
+colour_axis.plot(frame_times_ms, summary["colour_means"], "o-", color="tab:blue", label="colour mean")
+colour_axis.set_ylabel("colour mean\n(0-255)", color="tab:blue")
+exposure_axis = colour_axis.twinx()
+exposure_axis.step(setting_times_ms + [frame_times_ms[-1]], exposures_ms + exposures_ms[-1:], where="post",
+                   color="tab:orange", linestyle="--", label="exposure")
+exposure_axis.set_ylabel("exposure (ms)", color="tab:orange")
+exposure_axis.set_ylim(0, 30)
+colour_axis.set_title("configure port: exposure 25 ms → 10 ms")
+depth_axis.plot(frame_times_ms, [1e3 * median for median in summary["depth_medians_m"]], "o-", color="tab:green")
+depth_axis.set_ylabel("depth median\n(mm)")
+depth_axis.set_ylim(490, 510)
+depth_axis.set_xlabel("time (ms)")
+plt.show()

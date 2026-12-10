@@ -154,11 +154,12 @@ as robotdx builds ontop of that").
 | D4 RobotDx | plug it in and every tab fills: State, Config, Log, Utilities (+ a Command tab) | the RobotDx page | plugin records parse with io-diagnostics' contract and its loader accepts `robotdx/intel_rgbd.toml` (fixtures); io-diagnostics plugins.d runs it since ba04407; not seen live (no RealSense on this machine); Config / Command tabs not wired |
 <!-- --8<-- [end:ladder] -->
 
-**Twin frame rate (robot_models 0.7.0, 2026-12-10):** the 30 fps pacing tests pass on the GPU (OpenGL scene ~3.5 ms
-a 640x480 frame, twin 30.0 fps) and in the device-free sandbox on the CPU ray cast alone (~9-10 ms a frame, twin
-28-30 fps), also over a calibrated mount (was 18 fps: one ray-cast thread). They are wall-clock tests: with the
-machine at a load average of ~16-30 they still miss (10-20 fps measured), and the ISP (`isp.develop_color`, ~30 ms a
-frame under that load) is then the larger cost, not the scene. The scene tests have two rulers again: the ray oracle
+**Twin frame rate (robot_models 0.7.0 + the fast ISP, 2026-12-10):** the scene is ~3.5 ms a 640x480 frame on the GPU
+(OpenGL) and ~9-10 ms on the sandbox's CPU ray cast. The ISP keeps every output byte (`tests/test_isp_parity.py`)
+and now costs 16-21 ms CPU a frame at load 41-63 (was 18-35), of which 10-15 ms are the noise draws a byte-identical
+ISP must make; the whole frame is 24-39 ms process CPU (was 36-48) and runs 25-30 fps wall at 30 configured (load
+52-59). The 30 fps pacing tests are wall-clock, so they still miss on a box at load 60+; the load-independent ruler
+is `tests/test_twin_cpu_budget.py` (ISP CPU against its noise draws). The scene tests have two rulers: the ray oracle
 (exact, per pixel) and MuJoCo's own renderer (`tests/_gl_oracle.py`, both backends, skipped without GL).
 
 **Left:** a real probe recording (rejects + clamps) for D2; D0/D1/D3 on a camera; the scene is unlit albedo, not a
