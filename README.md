@@ -54,6 +54,24 @@ frame (480, 640, 3) float32 luma 0.34
 ## Scope
 
 <!-- --8<-- [start:scope] -->
+**The burger** (robot_models PEP 0008: "a twin copies software, a model approximates physics"). Two contracts, both
+robot_msgs messages: the outside one every camera shares, and the inner one between the firmware twin and the physics
+model, so a model can be swapped in or out and the twin does not care (Zach, 2026-12-10).
+
+```mermaid
+flowchart TB
+  user["your code · like_keras · RobotDx"]
+  outside{{"OUTSIDE contract: robot_models CAMERA_RGBD<br/>configure CameraSettings · read RgbdFrame (rgb8 + depth m)"}}
+  part["RealSenseCameraPart (part.py)"]
+  real["RealSenseCamera<br/>pyrealsense2 → the real D4xx"]
+  twin["FirmwareTwin: a copy of the camera's software<br/>option table · AE / AWB · colour ISP · depth pipeline"]
+  inner{{"INNER contract: robot_models CAMERA_MODEL<br/>command CameraCommand (exposure, gain, pose) · read RgbdFrame (32FC3 linear + 32FC1 m)<br/>settings CameraInfo (the optics)"}}
+  model["robot_models physics: PinholeCameraModel + Scene<br/>IdealScene · MujocoScene over a MujocoWorld"]
+  user --> outside --> part
+  part --> real
+  part --> twin --> inner --> model
+```
+
 **In scope:**
 
 - One base-driver API over a real Intel RealSense D4xx (`RealSenseCamera`, pyrealsense2) and its firmware twin
@@ -64,8 +82,11 @@ frame (480, 640, 3) float32 luma 0.34
   `FirmwareTwin(scene=..., model=..., product="D435")`. `model` is a robot_models `PinholeCameraModel` (intrinsics,
   distortion, exposure response; default the scene's own lens at the D435's response), `scene` a robot_models `Scene`
   (`IdealScene`, or `MujocoScene` over a shared `MujocoWorld`; default the packaged sort cell,
-  `mujoco_scene.OwnedMujocoScene`). Each frame is `model.render(scene, settings)` at the firmware's exposure and gain,
-  then the ISP. `model="D435"` (a word) is still read as the product. A calibration streams at its own size or at a
+  `mujoco_scene.OwnedMujocoScene`). The twin reaches them only through robot_models' **inner seam**, `CAMERA_MODEL`
+  (robot_models PEP 0011): each frame it commands a robot_msgs `CameraCommand` (the exposure and gain the firmware
+  chose; pose `None`, the scene's own mount) and reads a robot_msgs `RgbdFrame` (linear float colour, metric depth),
+  then the ISP develops it. The part is `FirmwareTwin.model_part(width, height)`; a new stream size reconfigures its
+  optics with `CameraInfo`. `model="D435"` (a word) is still read as the product. A calibration streams at its own size or at a
   resize of its frame (same aspect: 1280x720 / 640x360 of a 1920x1080 K), as robot_models' `scaled_to` readout; any
   other size is refused, naming the `ColorConfig` to set.
 - The `CAMERA_RGBD` outside (`part.py`, `RealSenseCameraPart`, robot_models `PartBase`) over any backend: what
@@ -151,6 +172,7 @@ as robotdx builds ontop of that").
 | D1 our driver | the real driver reads what `rs-enumerate-devices -s / -o` reads (`tests/test_vendor_tool.py`, gated `DRIVER_REALSENSE_REAL=1`); robot_msgs `CameraSettings` / robot_models `RgbdFrame` <-> driver types and back, exactly (`tests/test_discovery_and_messages.py`) | the vendor tool; robot_msgs / robot_models types | round trips green; vendor comparison written, not run on hardware (the `-o` parser is tested on a written sample only) |
 | D2 firmware twin | a recorded real session replays with every accept / reject / clamp and read-back identical; physics not compared (`replay.py`, `tests/test_replay.py`; also through robot_models' shared rulers, `tests/test_driver_rulers.py`, with a doctored recording held red) | the real camera's recorded replies (`docs/evidence/`) | green on the one real recording on disk (rack D435, fw 5.15.1: start, apply, read-back of 10 fields; no rejects or clamps in it). Recorder `tools/record_conf_session.py` ready, not run |
 | D3 like_keras component | `RealSenseCameraPart` (robot_models `CAMERA_RGBD` outside) passes robot_models' conformance suite on the firmware twin, and a twin that ignores its commands fails it (`tests/test_driver_rulers.py`, robot_models `DriverRulers`); `like_keras.part.part_component` wraps it and an exposure change 25 ms -> 10 ms through the `configure` port darkens the frame (colour mean 214 -> 144) at the same scene and depth (0.5000 m) (`examples/plot_02_like_keras_component.py`, `tests/test_like_keras_example.py`) | robot_models' conformance suite; like_keras | green on the firmware twin (sandbox, 2026-12-10); not run on a real camera; robotparts PEP 0010's own gates not run |
+| D3b inner seam | the firmware twin reaches its physics only through robot_models' `CAMERA_MODEL` (`FirmwareTwin.model_part`: `CameraCommand` in, robot_msgs `RgbdFrame` out, `CameraInfo` optics); that part passes robot_models' `CAMERA_MODEL` conformance and, made to ignore its commands, fails it (`DriverSpec(inner=...)`, `tests/test_driver_rulers.py`); every frame byte-identical to the direct-render path (`tests/test_inner_seam.py`, `tests/test_isp_parity.py` unedited) | robot_models' conformance suite; the direct `PinholeCameraModel.render` path | green (sandbox, 2026-12-10, robot_models 0.8.0 @ 3f119ae); frame cost unchanged within noise (below) |
 | D4 RobotDx | plug it in and every tab fills: State, Config, Log, Utilities (+ a Command tab) | the RobotDx page | plugin records parse with io-diagnostics' contract and its loader accepts `robotdx/intel_rgbd.toml` (fixtures); io-diagnostics plugins.d runs it since ba04407; not seen live (no RealSense on this machine); Config / Command tabs not wired |
 <!-- --8<-- [end:ladder] -->
 
@@ -161,6 +183,12 @@ ISP must make; the whole frame is 24-39 ms process CPU (was 36-48) and runs 25-3
 52-59). The 30 fps pacing tests are wall-clock, so they still miss on a box at load 60+; the load-independent ruler
 is `tests/test_twin_cpu_budget.py` (ISP CPU against its noise draws). The scene tests have two rulers: the ray oracle
 (exact, per pixel) and MuJoCo's own renderer (`tests/_gl_oracle.py`, both backends, skipped without GL).
+
+**Inner seam (robot_models 0.8.0, 2026-12-10):** interleaved in one process, so both run under the same load
+(`tools/bench_twin_fps.py` is the standalone ruler), per 640x480 frame, median of 25 batches of 4: direct render
+17.0-23.7 ms CPU / 9.7-12.5 ms wall, through `CAMERA_MODEL` 17.0-22.0 ms CPU / 9.8-11.7 ms wall (best-of-25 within
+0.1-0.7 ms CPU), load average 45-48 on 24 threads. `capture()` delivered 30.0 fps at 30 configured, before (load 29)
+and after (load 57).
 
 **Left:** a real probe recording (rejects + clamps) for D2; D0/D1/D3 on a camera; the scene is unlit albedo, not a
 shaded render; a 640x480 stream over a 16:9 calibration is refused (the real D435 crops; robot_models' `scaled_to`
@@ -196,7 +224,7 @@ One record per real decision, in [`docs/peps/`](docs/peps/) (newest first; all o
 | Part | Kind | Used for |
 |---|---|---|
 | [pyrealsense2](https://github.com/IntelRealSense/librealsense) | stock | the real camera (pinned 2.58.3.10794) |
-| [robot_models](https://github.com/zacharyyamaoka/robot_models) | ours | the twin's physics (PinholeCameraModel, Scene, MujocoWorld) and the CAMERA_RGBD outside |
+| [robot_models](https://github.com/zacharyyamaoka/robot_models) | ours | the twin's physics behind the CAMERA_MODEL inner seam (PinholeCameraModel, Scene, MujocoWorld) and the CAMERA_RGBD outside |
 | [mujoco](https://mujoco.org/) | stock | the twin's MuJoCo sort cell, through robot_models' MujocoWorld |
 | [dora-rs](https://dora-rs.ai/) | stock | the always-on network node (0.5.0) |
 | [numpy](https://numpy.org/) | stock | frames and the ISP model |

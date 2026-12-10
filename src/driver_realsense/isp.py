@@ -178,8 +178,8 @@ def color_pipeline(
     auto-exposure and auto-white-balance loops can feed their converged
     values through the same pure pipeline.
 
-    The firmware twin does not call this: its sensor stage is robot_models' camera model
-    (``PinholeCameraModel.render``, physics), and it develops the result with :func:`develop_color`
+    The firmware twin does not call this: its sensor stage is robot_models' camera model behind the
+    ``CAMERA_MODEL`` inner seam (physics), and it develops the frame it reads with :func:`develop_color`
     (the firmware). This composition stays the ISP's own reference, as one pure function.
     """
 

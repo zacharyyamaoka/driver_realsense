@@ -10,6 +10,10 @@ What pytest collects from it, for this driver:
 - ``test_a_doctored_recording_fails_the_replay``: the replay can say no (the recording's last read-back doctored);
 - ``test_a_twin_that_ignores_commands_fails_conformance``: a twin whose firmware never acts on a command
   (``FirmwareTwin.send``, the one door to ``firmware_twin.step``, replaced by a no-op) fails an acting check.
+- ``test_inner_model_conformance[<check>]`` and ``test_an_inner_model_that_ignores_commands_fails_conformance``:
+  robot_models' ``CAMERA_MODEL`` conformance suite on the physics behind the twin, the part the twin itself commands
+  (``FirmwareTwin.model_part``: ``CameraCommand`` in, robot_msgs ``RgbdFrame`` out; robot_models PEP 0011), and that
+  part made to ignore its commands held red.
 
 WHY the twin's scene is robot_models' ``IdealScene`` here: the rulers judge the firmware and the outside, not a
 world; the test card is the cheapest scene that still develops a real frame (and needs no MuJoCo).
@@ -23,7 +27,7 @@ from robot_models.interfaces import CAMERA_RGBD
 from robot_models.interfaces.driver_rulers import DriverRulers
 from robot_models.interfaces.driver_spec import DriverSpec, ignore_step
 
-from driver_realsense import FirmwareTwin, IdealScene, replay
+from driver_realsense import FirmwareTwin, IdealScene, PinholeCameraModel, replay
 from driver_realsense.part import RealSenseCameraPart
 
 EVIDENCE = Path(__file__).resolve().parents[1] / "docs" / "evidence"
@@ -55,6 +59,24 @@ def replay_a_doctored_recording() -> list[replay.Mismatch]:
     return replay.replay(doctored, FirmwareTwin(IdealScene(), product=header["device"]["model"]))
 
 
+def inner_model_part():
+    """The physics behind the firmware twin, as the twin builds it: robot_models' CAMERA_MODEL part over the test card
+    at the default 640x480 colour stream (the D435's exposure response)."""
+
+    return FirmwareTwin(IdealScene(depth_m=0.5)).model_part(640, 480)
+
+
+def optics_the_pinhole_cannot_render():
+    """A fisheye calibration (``equidistant``): the pinhole model renders plumb_bob only, so ``configure`` refuses it
+    with nothing changed (the inner case's refusal; a whole-value ``CameraInfo`` has no unset field to derive one)."""
+
+    from robot_msgs.sensor import CameraInfo
+
+    lens = PinholeCameraModel.ideal(640, 480)
+    return CameraInfo(width=640, height=480, k=[[lens.fx, 0.0, lens.cx], [0.0, lens.fy, lens.cy], [0.0, 0.0, 1.0]],
+                      distortion_model="equidistant", d=[0.1, 0.01, 0.0, 0.0])
+
+
 SPEC = DriverSpec(
     name="driver_realsense",
     contract=CAMERA_RGBD,
@@ -63,6 +85,8 @@ SPEC = DriverSpec(
     replay=replay_on_a_fresh_twin,
     doctored_replay=replay_a_doctored_recording,
     mutate_twin=ignore_step("driver.send"),
+    inner=inner_model_part,  # inner_contract defaults from the camera outside: CAMERA_MODEL
+    inner_refused=optics_the_pinhole_cannot_render(),
 )
 
 

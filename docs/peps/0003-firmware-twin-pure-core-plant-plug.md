@@ -8,11 +8,29 @@ date: 2026-12-10
 decided_by: Zach (names and layering); agent (the shapes), for his goal
 supersedes:
 superseded_by:
-related: ["[[0002-conf-set-snaps-host-side-and-refuses-out-of-range]]", "[[Decisions/robot_models/0008-a-twin-copies-software-a-model-approximates-physics|robot_models 0008]]", "[[Decisions/robotparts/0008-part-model-driver|robotparts 0008]]", "[[Decisions/robotparts/0010-part-as-component|robotparts 0010]]"]
+related: ["[[0002-conf-set-snaps-host-side-and-refuses-out-of-range]]", "[[Decisions/robot_models/0008-a-twin-copies-software-a-model-approximates-physics|robot_models 0008]]", "[[Decisions/robot_models/0011-the-inner-seam-between-a-firmware-twin-and|robot_models 0011]]", "[[Decisions/robotparts/0008-part-model-driver|robotparts 0008]]", "[[Decisions/robotparts/0010-part-as-component|robotparts 0010]]"]
 tags: [decision]
 ---
 
 # 0003 · The twin is a firmware twin with a pure step core; its physics is a model + scene owned by robot_models
+
+> **Amended 2026-12-10 (later), with robot_models PEP 0011 (the inner seam).** Zach: "just like there is the contract
+> between the outside world and the model there is a contract between the driver and the physics model. That allows
+> us to just switch in and out the model and the driver doesn't care". The twin no longer calls
+> `model.render(scene, settings)`: it holds robot_models' `CAMERA_MODEL` part (`FirmwareTwin.model_part(width,
+> height)`, `camera_model_part(optics, scene)`), commands a robot_msgs `CameraCommand` each frame (the exposure and
+> gain the firmware chose; `pose=None`, the scene's own mount: a RealSense has no gimbal) and reads a robot_msgs
+> `RgbdFrame` (colour `32FC3` linear in [0, 1], depth `32FC1` m). A new stream size reconfigures the same part's
+> optics with `CameraInfo`; a model whose exposure response differs gets a new part (CameraInfo carries no response);
+> a `capture_snapshot` scene gets a part of its own. Everything after the sensor (AE/AWB, the colour ISP, the depth
+> pipeline, quantising) stays in the twin. `DriverSpec(inner=...)` declares the seam, so robot_models' `CAMERA_MODEL`
+> conformance runs on the very part the twin commands, and a copy that ignores its commands is held red. No frame
+> byte moved (`tests/test_isp_parity.py` unedited, `tests/test_inner_seam.py` against the direct-render path, and
+> seeded frame hashes over the test card, a distorted 1080p calibration read out at 640x360 and 1280x720, and the
+> MuJoCo sort cell incl. a snapshot). Cost, interleaved in one process at load 45-48: 17.0-22.0 ms CPU / 9.8-11.7 ms
+> wall per 640x480 frame through the seam vs 17.0-23.7 / 9.7-12.5 direct, i.e. within noise; `capture()` still
+> delivers 30.0 fps at 30 configured. Below, "each frame is `model.render(scene, settings)`" now reads "each frame is
+> one `CameraCommand` to the `CAMERA_MODEL` part, then one read".
 
 > **Amended 2026-12-10 (same day), with robot_models PEP 0008 ("a twin copies software, a model approximates
 > physics", Zach).** The physics plug is no longer called a *plant*: it is a **model** (`model=`, robot_models
