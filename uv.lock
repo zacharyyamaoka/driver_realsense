@@ -2,6 +2,9 @@ version = 1
 revision = 3
 requires-python = ">=3.12"
 
+[manifest]
+overrides = [{ name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=57a8121" }]
+
 [[package]]
 name = "babel"
 version = "2.19.0"
@@ -272,9 +275,9 @@ requires-dist = [
     { name = "pyrealsense2", marker = "extra == 'real'", specifier = "==2.58.3.10794" },
     { name = "pyrealsense2", marker = "extra == 'test'", specifier = "==2.58.3.10794" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
-    { name = "robot-models-lib", marker = "extra == 'robot-models'", editable = "/home/bam/robot_models" },
-    { name = "robot-models-lib", marker = "extra == 'test'", editable = "/home/bam/robot_models" },
-    { name = "robot-msgs", editable = "/home/bam/robot_msgs" },
+    { name = "robot-models-lib", marker = "extra == 'robot-models'", git = "https://github.com/zacharyyamaoka/robot_models?rev=87d7d21" },
+    { name = "robot-models-lib", marker = "extra == 'test'", git = "https://github.com/zacharyyamaoka/robot_models?rev=87d7d21" },
+    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=57a8121" },
 ]
 provides-extras = ["real", "sim", "dora", "robot-models", "test"]
 
@@ -1166,53 +1169,20 @@ wheels = [
 [[package]]
 name = "robot-models-lib"
 version = "0.5.0"
-source = { editable = "/home/bam/robot_models" }
+source = { git = "https://github.com/zacharyyamaoka/robot_models?rev=87d7d21#87d7d21f224e58867cb46cef9ede7291e69278a7" }
 dependencies = [
     { name = "numpy" },
     { name = "robot-msgs" },
 ]
 
-[package.metadata]
-requires-dist = [
-    { name = "coal", marker = "extra == 'contact'", specifier = ">=3.0.2,<3.1" },
-    { name = "coal", marker = "extra == 'test'", specifier = "==3.0.2" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
-    { name = "robot-msgs", editable = "/home/bam/robot_msgs" },
-    { name = "trimesh", marker = "extra == 'contact'", specifier = ">=4.0" },
-    { name = "trimesh", marker = "extra == 'test'", specifier = ">=4.0" },
-]
-provides-extras = ["contact", "test"]
-
 [[package]]
 name = "robot-msgs"
 version = "0.29.0"
-source = { editable = "/home/bam/robot_msgs" }
+source = { git = "https://github.com/zacharyyamaoka/robot_msgs?rev=57a8121#57a8121d6c0088f97f53794d943573fc8098a044" }
 dependencies = [
     { name = "dataclass-values" },
     { name = "numpy" },
 ]
-
-[package.metadata]
-requires-dist = [
-    { name = "dataclass-values", specifier = ">=0.1.0" },
-    { name = "imageio-ffmpeg", marker = "extra == 'test'", specifier = ">=0.5" },
-    { name = "imageio-ffmpeg", marker = "extra == 'viz'", specifier = ">=0.5" },
-    { name = "matplotlib", marker = "extra == 'test'", specifier = ">=3.8" },
-    { name = "matplotlib", marker = "extra == 'viz'", specifier = ">=3.8" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "opencv-python-headless", marker = "extra == 'test'", specifier = ">=4.8" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
-    { name = "rerun-sdk", marker = "extra == 'rerun'", specifier = "==0.40.0" },
-    { name = "rerun-sdk", marker = "extra == 'test'", specifier = "==0.40.0" },
-    { name = "robot-msgs", extras = ["viz"], marker = "extra == 'rerun'" },
-    { name = "rosbags", marker = "extra == 'ros'", specifier = ">=0.10" },
-    { name = "rosbags", marker = "extra == 'test'", specifier = ">=0.10" },
-    { name = "scipy", marker = "extra == 'test'", specifier = ">=1.11" },
-    { name = "viser", marker = "extra == 'test'", specifier = "==1.1.1" },
-    { name = "viser", marker = "extra == 'viser'", specifier = "==1.1.1" },
-]
-provides-extras = ["viz", "ros", "rerun", "viser", "test"]
 
 [[package]]
 name = "tqdm"

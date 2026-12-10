@@ -63,9 +63,14 @@ markers = [
     "contract: shared behavioral suite run against both the twin and the real camera",
 ]
 
+[tool.uv]
+# WHY an override: robot_models' own [tool.uv.sources] points robot-msgs at a local path, which uv follows inside the
+# git checkout and which conflicts with the git pin below. One robot_msgs for the whole graph, the same rev as below.
+override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@57a8121"]
+
 [tool.uv.sources]
 # WHY a path into bam_ws, not a copy: generic_rgbd_camera is its own package (shared with other twins); lifting it is
 # a separate step. Read-only use; nothing here edits bam_ws.
-robot-msgs = { path = "/home/bam/robot_msgs", editable = true }
-robot-models-lib = { path = "/home/bam/robot_models", editable = true }
+robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "57a8121" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
+robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "87d7d21" }  # WHY git: as above
 generic-rgbd-camera = { path = "/home/bam/bam_ws/src/core/mdp/agent/sensors/generic_rgbd_camera" }
