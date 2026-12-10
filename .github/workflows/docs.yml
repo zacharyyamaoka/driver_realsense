@@ -1,5 +1,9 @@
-# Tests, the package-graph check, then the docs site to GitHub Pages. A red test still deploys (the site shows the code
-# as it is); a broken docs build (--strict: dead links, missing snippets) does not.
+# Tests, the package-graph check, then the docs site to Cloudflare behind a Cloudflare Access sign-in. A red test still
+# deploys (the site shows the code as it is); a broken docs build (--strict: dead links, missing snippets) does not.
+# WHY Cloudflare, not GitHub Pages (Zach, 2026-11-25): "for public github repos use github io, but for private do cloud
+# flare" - this repo is private, and Pages on a private repo would publish a public site. The deploy steps are the ones
+# blackbox_agent's package/.github/workflows/site.yml uses; the token + wildcard Access app come from
+# blackbox_agent tools/cloudflare_pages.py setup. Host: <repo, _ as ->.zacharyyamaoka.com.
 name: docs
 on:
   push:
@@ -7,14 +11,14 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
   group: pages
   cancel-in-progress: true
 jobs:
   build:
     runs-on: ubuntu-24.04
+    env:
+      HOST: driver-realsense.zacharyyamaoka.com
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -26,16 +30,70 @@ jobs:
         run: uv run --project . --group dev pytest -q tests || echo "pytest exited $?"
       - name: Docs
         run: uv run --project . --group docs mkdocs build --strict
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
-  deploy:
-    needs: build
-    runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Cloudflare Access covers the host (else nothing is published)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.request
+          host, account = os.environ["HOST"], os.environ["CLOUDFLARE_ACCOUNT_ID"]
+          req = urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{account}/access/apps?per_page=1000",
+                                       headers={"Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"]})
+          try:
+              apps = json.load(urllib.request.urlopen(req, timeout=30)).get("result") or []
+          except Exception as e:  # noqa: BLE001 - any failure here means "not proven covered"
+              sys.exit(f"::error::Could not list Cloudflare Access apps ({e}).")
+          def covers(pattern: str) -> bool:
+              p = pattern.strip().lower().rstrip("/")
+              if not p or "/" in p:
+                  return False
+              return p == host or (p.startswith("*.") and host.endswith(p[1:]) and host.count(".") == p.count("."))
+          names = []
+          for app in apps:
+              if app.get("type") != "self_hosted":
+                  continue
+              names.append(app.get("domain") or "")
+              names += [d.get("uri") or "" for d in app.get("destinations") or [] if d.get("type") == "public"]
+              names += app.get("self_hosted_domains") or []
+          if not any(covers(n) for n in names):
+              sys.exit(f"::error::No Cloudflare Access app covers {host}: refusing to publish without a sign-in.")
+          print(f"Cloudflare Access covers {host}")
+          PY
+      - name: Deploy to Cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        # WHY workers_dev and preview_urls off: those hostnames sit outside the Access app and would bypass the sign-in
+        run: |
+          name="box-${HOST%%.*}"; name="${name:0:63}"
+          cat > "$RUNNER_TEMP/wrangler.json" <<EOF
+          {"name": "$name", "compatibility_date": "2026-11-01",
+           "assets": {"directory": "$PWD/site", "html_handling": "auto-trailing-slash"},
+           "workers_dev": false, "preview_urls": false,
+           "routes": [{"pattern": "$HOST", "custom_domain": true}]}
+          EOF
+          npx --yes wrangler@4.151.0 deploy --config "$RUNNER_TEMP/wrangler.json"
+          echo "WORKER=$name" >> "$GITHUB_ENV"
+      - name: The page asks for a sign-in (else it comes down)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        # WHY up to 3 min: a new Custom Domain waits for its certificate before it answers at all
+        run: |
+          out=""
+          for _ in $(seq 1 36); do
+            out=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "https://$HOST/" || true)
+            code=${out%% *}; where=${out#* }
+            if [[ "$code" =~ ^30[1278]$ && "$where" == *cloudflareaccess.com* ]]; then
+              echo "https://$HOST/ asks for a Cloudflare Access sign-in"; exit 0
+            fi
+            if [ "$code" = 200 ]; then
+              echo "::error::https://$HOST/ answered 200 without a sign-in: deleting the Worker $WORKER"
+              curl -s -X DELETE -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER?force=true"
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "::error::https://$HOST/ never asked for a sign-in within 3 min (last answer: $out)"; exit 1

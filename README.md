@@ -10,7 +10,7 @@ below verbatim (pymdownx.snippets), so they are written once. Headings are the p
 
 The Intel RealSense RGBD driver: a real pyrealsense2 backend and a **firmware twin** (the camera's onboard option table and ISP loops, as frozen data and a pure `step`) behind one API, over a plugged-in plant (the world), with passive USB + Ethernet discovery, a RobotDx diagnostics plugin and a dora-rs wrapper.
 
-📖 **[Docs](https://zacharyyamaoka.github.io/driver-realsense/)** · [Gallery](https://zacharyyamaoka.github.io/driver-realsense/gallery/) · [Contract](https://zacharyyamaoka.github.io/driver-realsense/explanation/contract/) · [Decisions](https://zacharyyamaoka.github.io/driver-realsense/peps/)
+📖 **[Docs](https://driver-realsense.zacharyyamaoka.com/)** · [Gallery](https://driver-realsense.zacharyyamaoka.com/gallery/) · [Contract](https://driver-realsense.zacharyyamaoka.com/explanation/contract/) · [Decisions](https://driver-realsense.zacharyyamaoka.com/peps/)
 <!-- --8<-- [end:overview] -->
 
 ## Install
@@ -150,16 +150,16 @@ RobotDx reads the device directly (`TODO(robotdx-via-like_keras)`); the Command 
 <!-- --8<-- [start:docs-map] -->
 | | |
 |---|---|
-| [Tutorial](https://zacharyyamaoka.github.io/driver-realsense/tutorial/) | learn it by doing, simple → complex (the gallery, in order) |
-| [How-to](https://zacharyyamaoka.github.io/driver-realsense/how-to/) | recipes for one goal each |
-| [Reference](https://zacharyyamaoka.github.io/driver-realsense/reference/) | the API, generated from the code |
-| [Explanation](https://zacharyyamaoka.github.io/driver-realsense/explanation/) | why: the [contract](https://zacharyyamaoka.github.io/driver-realsense/explanation/contract/), the [decisions](https://zacharyyamaoka.github.io/driver-realsense/peps/) |
+| [Tutorial](https://driver-realsense.zacharyyamaoka.com/tutorial/) | learn it by doing, simple → complex (the gallery, in order) |
+| [How-to](https://driver-realsense.zacharyyamaoka.com/how-to/) | recipes for one goal each |
+| [Reference](https://driver-realsense.zacharyyamaoka.com/reference/) | the API, generated from the code |
+| [Explanation](https://driver-realsense.zacharyyamaoka.com/explanation/) | why: the [contract](https://driver-realsense.zacharyyamaoka.com/explanation/contract/), the [decisions](https://driver-realsense.zacharyyamaoka.com/peps/) |
 <!-- --8<-- [end:docs-map] -->
 
 ## Decisions
 
 One record per real decision, in [`docs/peps/`](docs/peps/) (newest first; all of them on the
-[docs site](https://zacharyyamaoka.github.io/driver-realsense/peps/)).
+[docs site](https://driver-realsense.zacharyyamaoka.com/peps/)).
 
 <!-- package-graph:decisions — generated from docs/peps frontmatter by tools/package_graph.py -->
 - [0003 · The twin is a firmware twin with a pure step core; the world is a plant plug owned by robot_models](docs/peps/0003-firmware-twin-pure-core-plant-plug.md) — accepted, 2026-12-10
