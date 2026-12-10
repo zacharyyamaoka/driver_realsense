@@ -22,7 +22,7 @@ and hardware reset do not change.
         ├───────────────────────────────┐
         ▼                               ▼
  RealSenseCamera              RealSenseDigitalTwin
-   pyrealsense2 + D435          modeled ISP over a SceneSource
+   pyrealsense2 + D435          modeled ISP over a model + scene
         └──── RgbdFrame (aligned rgb + depth_m) ────┘
                   read_back() -> RgbdConfig
 ```
@@ -118,8 +118,9 @@ Run: `uv sync --extra test && uv run --extra test pytest` (26 s with camera).
   comparable magnitude (gallery is the evidence).
 - No IMU (D435 has none), no multi-camera sync, no rolling-shutter model,
   no demosaic/CCM detail.
-- The MuJoCo scene is a default, not a dependency: any `SceneSource`
-  (prepare/render/intrinsics/reset) plugs into the twin unchanged — e.g. a
-  `bam_sim` world camera.
+- The MuJoCo scene is a default, not a dependency: any robot_models `Scene`
+  (`look(camera, camera_pose)`) plugs into the twin unchanged, under any
+  robot_models `PinholeCameraModel` (2026-12-10: was `SceneSource`; see
+  docs/peps/0003's amendment).
 - `pyrealsense2` and `mujoco` are both optional extras; the records and ISP
   model import with numpy alone.

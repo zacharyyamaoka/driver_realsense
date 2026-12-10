@@ -39,7 +39,9 @@ schema id `intel_rgbd.depth_capture/1` (files on /archive carry it).
 | `README.md` | `ea6ea7faa` | `docs/history/intel_rgbd-README.md` | none |
 
 **Not lifted:** `pyproject.toml` / `uv.lock` (rewritten for this package), `out/gallery/` (16 MB of generated frames,
-untracked in bam_ws), `dist/`. `generic_rgbd_camera` stays in bam_ws and is used through a `[tool.uv.sources]` path.
+untracked in bam_ws), `dist/`. The bam_ws shared camera package (calibrated model + OpenGL pose renderer) was used
+through a `[tool.uv.sources]` path until 2026-12-10, then dropped: robot_models 0.6.0's `PinholeCameraModel` +
+`MujocoScene` replace it (docs/peps/0003), and GitHub CI could not fetch a path into private bam_ws.
 
 **New here (not in bam_ws):** `options.py`, `driver.py`, `protocol.py`, `dora_node.py`, `gateway.py` and `cli.py`
 (the last two from robotparts `templates/dora_driver/example_driver/` at robotparts HEAD
@@ -65,3 +67,15 @@ From Zach's seven decisions (coordinator brief, 2026-12-10). Nothing was lifted;
   written 2026-08-22 on the rack D435 044322072026, fw 5.15.1): the REAL read-back column of its "requested vs read
   back" table. Only the final read-back of ten fields survives in that file, so that is all the session claims.
 - `mujoco_scene.py` is unchanged in behaviour and marked `MOVES_TO = "robot_models"`.
+
+## Pass 3 (2026-12-10): robot_models 0.6.0 physics (its PEP 0008), D3 outside, shared rulers
+
+- `plant.py` removed: `Plant` / `SceneSource` -> robot_models `Scene`; `IdealCameraPlant` -> robot_models
+  `IdealScene`; the twin takes `model=` (robot_models `PinholeCameraModel`) and `scene=`; the product word moved to
+  `product=` (a word passed as `model=` still works). `isp.color_pipeline` split: the sensor stage is robot_models'
+  `PinholeCameraModel.render`, the rest is `isp.develop_color` (firmware).
+- `mujoco_scene.py`: `MuJoCoRgbdScene` (OpenGL, the bam_ws camera package's pose renderer) -> `OwnedMujocoScene`
+  (robot_models `MujocoScene` subclass: owned world clock, boot keyframe, calibrated mount, fovy lens). The bam_ws
+  path dependency is gone from pyproject, uv.lock, src, tests and docs.
+- New: `part.py` (`RealSenseCameraPart`), `examples/plot_02_like_keras_component.py`, `tests/test_driver_rulers.py`,
+  `tests/test_like_keras_example.py`, `tests/_ray_oracle.py` (the scene tests' ruler, replacing the OpenGL one).

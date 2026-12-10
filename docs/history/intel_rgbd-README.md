@@ -1,5 +1,8 @@
 # intel_rgbd
 
+> History, as lifted from bam_ws. One edit since: the bam_ws shared camera package's name is written out
+> in words (2026-12-10), so a search for the dropped dependency finds nothing live in this repo.
+
 One RGBD sensor contract with two edges:
 
 - `RealSenseCamera` drives a physical Intel RealSense D435 through
@@ -116,7 +119,7 @@ any `SceneSource` (e.g. a bam_sim world) without touching the ISP model.
 ## A calibrated camera on a shared clock
 
 ```python
-from generic_rgbd_camera.model import CameraModel
+from <bam_ws shared camera package>.model import CameraModel
 from intel_rgbd import RealSenseDigitalTwin, RgbdConfig, WorldSnapshot
 from intel_rgbd.mujoco_scene import MuJoCoRgbdScene
 
@@ -132,7 +135,7 @@ frame = twin.capture_snapshot(WorldSnapshot(time_s=exposure_s, qpos=plant.data.q
   guess a rescale).
 - `capture_snapshot` draws the world it is handed and stamps the frame with its time: no sleep, no
   physics step, the scene's own `MjData` untouched. `capture()` stays for live, paced use.
-- With `camera_model=` the scene renders through `generic_rgbd_camera.PoseRenderer` (the measured
+- With `camera_model=` the scene renders through the bam_ws shared camera package's `PoseRenderer` (the measured
   principal-point rule, colour multisampled, depth single-sample); pixels match it to 1 LSB / 1e-6 m.
 - The scene's own MJCF camera reports `ppx = (W-1)/2`, `ppy = (H-1)/2`, the pixel it renders.
 - `Intrinsics` carries `model`/`coeffs`; `Intrinsics.from_realsense(rs_intrinsics)` copies the SDK's values exactly.

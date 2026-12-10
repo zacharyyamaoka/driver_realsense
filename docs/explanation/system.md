@@ -8,7 +8,9 @@ flowchart LR
   config([RealsenseConfig / ConfSet]) --> driver{{one API: start, capture, conf_get / conf_set}}
   driver --> real[RealSenseCamera<br/>pyrealsense2]
   driver --> fw[FirmwareTwin<br/>step: option table, couplings, refusals<br/>auto_step: onboard AE / AWB<br/>isp: develop pixels]
-  plant[(Plant plug<br/>MuJoCo sort cell: moves to robot_models<br/>robot_models IdealCamera)] -.ideal rgb + depth.-> fw
+  physics[(robot_models physics<br/>model: PinholeCameraModel<br/>scene: IdealScene / MujocoScene over a MujocoWorld)] -.model.render: sensor pixels + depth.-> fw
+  part[RealSenseCameraPart<br/>robot_models CAMERA_RGBD outside] --> driver
+  lk[like_keras part_component · RobotDx · your code] --> part
   real --> frame([RgbdFrame + Reply])
   fw --> frame
   frame --> edge[messages.py<br/>robot_msgs CameraSettings<br/>robot_models RgbdFrame]
@@ -23,7 +25,8 @@ flowchart LR
 | Part | Job | Code |
 |---|---|---|
 | Firmware twin | what runs on the camera: option table, couplings, refusals, AE/AWB, ISP; a pure `step` + a thin class | `src/driver_realsense/firmware_twin.py`, `options.py`, `isp.py` |
-| Plant | the world the twin looks at (a plug; physics belongs to robot_models) | `src/driver_realsense/plant.py`, `mujoco_scene.py` (moves to robot_models) |
+| Model + scene | the twin's physics, robot_models': the optics (`PinholeCameraModel`) and what is in front of the lens (`IdealScene`, `MujocoScene`); here only the packaged sort cell and its owned clock | robot_models `sensors.camera_model`, `mujoco_world`; `src/driver_realsense/mujoco_scene.py` |
+| Outside | robot_models `CAMERA_RGBD` over any backend (rung D3) | `src/driver_realsense/part.py` |
 | Real driver | the camera through pyrealsense2, same API | `src/driver_realsense/real.py` |
 | Messages | driver types <-> robot_msgs / robot_models, and back | `src/driver_realsense/messages.py` |
 | Discovery | `MATCHES`, `discover()`: passive, USB + Ethernet | `src/driver_realsense/discovery.py` |

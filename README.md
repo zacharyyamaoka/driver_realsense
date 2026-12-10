@@ -8,7 +8,7 @@ below verbatim (pymdownx.snippets), so they are written once. Headings are the p
 <!-- --8<-- [start:overview] -->
 **RealsenseConfig in → aligned RGB + metric depth frames out, from a real Intel RealSense D4xx or its digital twin**
 
-The Intel RealSense RGBD driver: a real pyrealsense2 backend and a **firmware twin** (the camera's onboard option table and ISP loops, as frozen data and a pure `step`) behind one API, over a plugged-in plant (the world), with passive USB + Ethernet discovery, a RobotDx diagnostics plugin and a dora-rs wrapper.
+The Intel RealSense RGBD driver: a real pyrealsense2 backend and a **firmware twin** (the camera's onboard option table and ISP loops, as frozen data and a pure `step`) behind one API, over robot_models' physics (a camera **model** and the **scene** in front of it), robot_models' `CAMERA_RGBD` outside on top (`RealSenseCameraPart`), with passive USB + Ethernet discovery, a RobotDx diagnostics plugin and a dora-rs wrapper.
 
 📖 **[Docs](https://driver-realsense.zacharyyamaoka.com/)** · [Gallery](https://driver-realsense.zacharyyamaoka.com/gallery/) · [Contract](https://driver-realsense.zacharyyamaoka.com/explanation/contract/) · [Decisions](https://driver-realsense.zacharyyamaoka.com/peps/)
 <!-- --8<-- [end:overview] -->
@@ -17,7 +17,7 @@ The Intel RealSense RGBD driver: a real pyrealsense2 backend and a **firmware tw
 
 <!-- --8<-- [start:install] -->
 ```bash
-uv sync --project /home/bam/driver_realsense --extra sim            # the twin (MuJoCo scene)
+uv sync --project /home/bam/driver_realsense --extra sim            # the twin's MuJoCo scene (robot_models[mujoco])
 uv sync --project /home/bam/driver_realsense --extra real           # the real camera (pyrealsense2==2.58.3.10794)
 ```
 <!-- --8<-- [end:install] -->
@@ -47,7 +47,7 @@ Output (run 2026-12-10 in the device-free sandbox):
 white balance 3005 K -> 3000.0
 laser power 200 -> 210.0
 refused: color.gain: 500 is outside [0, 128]
-frame (480, 640, 3) float32 luma 0.321
+frame (480, 640, 3) float32 luma 0.34
 ```
 <!-- --8<-- [end:quickstart] -->
 
@@ -57,9 +57,18 @@ frame (480, 640, 3) float32 luma 0.321
 **In scope:**
 
 - One base-driver API over a real Intel RealSense D4xx (`RealSenseCamera`, pyrealsense2) and its firmware twin
-  (`FirmwareTwin`, pass-1 name `RealSenseDigitalTwin`: the option table and the onboard AE/AWB loops + ISP model, over
-  any `Plant`): `start`, `capture`, `apply`, `read_back`, `hardware_reset`, and the generic `conf_get(option)` /
+  (`FirmwareTwin`, pass-1 name `RealSenseDigitalTwin`: the option table and the onboard AE/AWB loops + ISP model):
+  `start`, `capture`, `apply`, `read_back`, `hardware_reset`, and the generic `conf_get(option)` /
   `conf_set(option, value)` / `conf_options()`. `open_camera("real" | "firmware_twin")` (`"twin"` still accepted).
+- The twin's physics is robot_models' (its PEP 0008: "a twin copies software, a model approximates physics"):
+  `FirmwareTwin(scene=..., model=..., product="D435")`. `model` is a robot_models `PinholeCameraModel` (intrinsics,
+  distortion, exposure response; default the scene's own lens at the D435's response), `scene` a robot_models `Scene`
+  (`IdealScene`, or `MujocoScene` over a shared `MujocoWorld`; default the packaged sort cell,
+  `mujoco_scene.OwnedMujocoScene`). Each frame is `model.render(scene, settings)` at the firmware's exposure and gain,
+  then the ISP. `model="D435"` (a word) is still read as the product.
+- The `CAMERA_RGBD` outside (`part.py`, `RealSenseCameraPart`, robot_models `PartBase`) over any backend: what
+  like_keras wraps (`like_keras.part.part_component`) and what robot_models' conformance suite and shared driver
+  rulers judge (`tests/test_driver_rulers.py`).
 - The contract as data (`firmware_twin.py`): frozen `FirmwareState`, commands `ConfGet` / `ConfSet` / `Start` /
   `Apply` / `Stop` / `HardwareReset`, `Reply(value | Fault)`, and the pure `step(state, command) -> (state, reply)`;
   the classes are thin I/O shells over it. Standard types at the edge (`messages.py`): robot_msgs `CameraSettings`,
@@ -84,11 +93,12 @@ frame (480, 640, 3) float32 luma 0.321
 
 **Out of scope, and where to look instead:**
 
-- The calibrated camera model and pose-tape renderer: `generic_rgbd_camera` (still in bam_ws; a path source here).
+- The camera model (optics, distortion, exposure response) and every scene: robot_models (`sensors.camera_model`,
+  `mujoco_world`). This driver keeps only the sort cell file, its owned clock and a calibrated mount.
 - Which part a camera is, its datasheet specs: robotparts `parts/realsense-*` (this driver never imports robotparts).
 - Point clouds, filters, multi-camera sync, IMU streams.
-- Physics: the world a twin looks at is robot_models' (`Plant` plug). The MuJoCo sort cell in `mujoco_scene.py`
-  **moves to robot_models**; it sits here behind the plug until then.
+- Physics: ray casting, lighting, a shaded or OpenGL render: robot_models (`MujocoScene` is unlit albedo, CPU ray
+  cast; a shaded backend is robot_models' later work, behind the same `Scene`).
 <!-- --8<-- [end:scope] -->
 
 ## API
@@ -136,13 +146,14 @@ as robotdx builds ontop of that").
 |---|---|---|---|
 | D0 vendor only | `examples/00_vendor_only.py`: pyrealsense2 alone lists, sets an option, reads it back, takes a frame | the SDK | written, not run on hardware |
 | D1 our driver | the real driver reads what `rs-enumerate-devices -s / -o` reads (`tests/test_vendor_tool.py`, gated `DRIVER_REALSENSE_REAL=1`); robot_msgs `CameraSettings` / robot_models `RgbdFrame` <-> driver types and back, exactly (`tests/test_discovery_and_messages.py`) | the vendor tool; robot_msgs / robot_models types | round trips green; vendor comparison written, not run on hardware (the `-o` parser is tested on a written sample only) |
-| D2 firmware twin | a recorded real session replays with every accept / reject / clamp and read-back identical; physics not compared (`replay.py`, `tests/test_replay.py`) | the real camera's recorded replies (`docs/evidence/`) | green on the one real recording on disk (rack D435, fw 5.15.1: start, apply, read-back of 10 fields; no rejects or clamps in it). Recorder `tools/record_conf_session.py` ready, not run |
-| D3 like_keras component | robotparts PEP 0010 component gates | like_keras | not started (status only) |
+| D2 firmware twin | a recorded real session replays with every accept / reject / clamp and read-back identical; physics not compared (`replay.py`, `tests/test_replay.py`; also through robot_models' shared rulers, `tests/test_driver_rulers.py`, with a doctored recording held red) | the real camera's recorded replies (`docs/evidence/`) | green on the one real recording on disk (rack D435, fw 5.15.1: start, apply, read-back of 10 fields; no rejects or clamps in it). Recorder `tools/record_conf_session.py` ready, not run |
+| D3 like_keras component | `RealSenseCameraPart` (robot_models `CAMERA_RGBD` outside) passes robot_models' conformance suite on the firmware twin, and a twin that ignores its commands fails it (`tests/test_driver_rulers.py`, robot_models `DriverRulers`); `like_keras.part.part_component` wraps it and an exposure change 25 ms -> 10 ms through the `configure` port darkens the frame (colour mean 214 -> 144) at the same scene and depth (0.5000 m) (`examples/plot_02_like_keras_component.py`, `tests/test_like_keras_example.py`) | robot_models' conformance suite; like_keras | green on the firmware twin (sandbox, 2026-12-10); not run on a real camera; robotparts PEP 0010's own gates not run |
 | D4 RobotDx | plug it in and every tab fills: State, Config, Log, Utilities (+ a Command tab) | the RobotDx page | plugin records parse with io-diagnostics' contract and its loader accepts `robotdx/intel_rgbd.toml` (fixtures); io-diagnostics plugins.d runs it since ba04407; not seen live (no RealSense on this machine); Config / Command tabs not wired |
 <!-- --8<-- [end:ladder] -->
 
-**Left:** the MuJoCo plant moves to robot_models; a real probe recording (rejects + clamps) for D2; D0/D1 on a
-camera; D555 over Ethernet untested (no device); diagnostics still claims `usb 8086:0b*` while `discover()` is wider;
+**Left:** a real probe recording (rejects + clamps) for D2; D0/D1/D3 on a camera; the twin's frame rate in the
+CPU-only sandbox (robot_models' ray-cast `MujocoScene` at 640x480 holds ~10 fps, so the two 30 fps pacing tests fail
+there); the ray-cast scene is unlit albedo, not a shaded render; D555 over Ethernet untested (no device); diagnostics still claims `usb 8086:0b*` while `discover()` is wider;
 RobotDx reads the device directly (`TODO(robotdx-via-like_keras)`); the Command tab.
 
 ## Docs
@@ -162,7 +173,7 @@ One record per real decision, in [`docs/peps/`](docs/peps/) (newest first; all o
 [docs site](https://driver-realsense.zacharyyamaoka.com/peps/)).
 
 <!-- package-graph:decisions — generated from docs/peps frontmatter by tools/package_graph.py -->
-- [0003 · The twin is a firmware twin with a pure step core; the world is a plant plug owned by robot_models](docs/peps/0003-firmware-twin-pure-core-plant-plug.md) — accepted, 2026-12-10
+- [0003 · The twin is a firmware twin with a pure step core; its physics is a model + scene owned by robot_models](docs/peps/0003-firmware-twin-pure-core-plant-plug.md) — accepted, 2026-12-10
 - [0002 · conf_set snaps to the step host-side and refuses out-of-range, on both backends](docs/peps/0002-conf-set-snaps-host-side-and-refuses-out-of-range.md) — accepted, 2026-12-10
 - [0001 · driver-realsense follows the package standard (package_template)](docs/peps/0001-adopt-the-package-standard.md) — accepted, 2026-12-10
 <!-- /package-graph:decisions -->
@@ -174,7 +185,8 @@ One record per real decision, in [`docs/peps/`](docs/peps/) (newest first; all o
 | Part | Kind | Used for |
 |---|---|---|
 | [pyrealsense2](https://github.com/IntelRealSense/librealsense) | stock | the real camera (pinned 2.58.3.10794) |
-| [mujoco](https://mujoco.org/) | stock | rendering the twin's scene |
+| [robot_models](https://github.com/zacharyyamaoka/robot_models) | ours | the twin's physics (PinholeCameraModel, Scene, MujocoWorld) and the CAMERA_RGBD outside |
+| [mujoco](https://mujoco.org/) | stock | the twin's MuJoCo sort cell, through robot_models' MujocoWorld |
 | [dora-rs](https://dora-rs.ai/) | stock | the always-on network node (0.5.0) |
 | [numpy](https://numpy.org/) | stock | frames and the ISP model |
 <!-- /package-graph:built-on -->

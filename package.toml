@@ -25,10 +25,16 @@ kind = "stock"
 for = "the real camera (pinned 2.58.3.10794)"
 
 [[built_on]]
+name = "robot_models"
+url = "https://github.com/zacharyyamaoka/robot_models"
+kind = "ours"
+for = "the twin's physics (PinholeCameraModel, Scene, MujocoWorld) and the CAMERA_RGBD outside"
+
+[[built_on]]
 name = "mujoco"
 url = "https://mujoco.org/"
 kind = "stock"
-for = "rendering the twin's scene"
+for = "the twin's MuJoCo sort cell, through robot_models' MujocoWorld"
 
 [[built_on]]
 name = "dora-rs"

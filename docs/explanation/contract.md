@@ -9,8 +9,11 @@ written here may change.
   camera's native units (colour exposure in ~100 µs device units, depth exposure in µs, white balance in K).
 - `conf_set(option, value)`: one sensor option by librealsense name. `"color.<name>"`, `"depth.<name>"` (or
   `"stereo.<name>"` on a D405), or a bare name that only one sensor has (`"laser_power"`).
-- Backend: `RealSenseCamera(serial=None, *, model=None)` or `RealSenseDigitalTwin(scene=None, *, serial, seed,
-  model="D435")`; `open_camera("real" | "twin", ...)` picks one.
+- Backend: `RealSenseCamera(serial=None, *, model=None)` or `FirmwareTwin(scene=None, *, model=None, product="D435",
+  serial, seed)` (`scene`: a robot_models `Scene`; `model`: a robot_models `PinholeCameraModel`, the optics; a word
+  passed as `model` is still read as the product); `open_camera("real" | "firmware_twin", ...)` picks one.
+- Outside: `RealSenseCameraPart(name, driver=None, *, backend, config)`, robot_models' `CAMERA_RGBD` (RgbdFrame out,
+  CameraSettings in and back, `camera_info()`, utilities check_comms / reset / identify).
 
 ## Out
 
