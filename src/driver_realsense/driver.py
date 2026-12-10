@@ -1,7 +1,7 @@
 """The base driver (docs/drivers.md, robotparts): one API, a real backend and a twin.
 
 ``RealSenseCamera`` (real.py, pyrealsense2) and ``FirmwareTwin`` (firmware_twin.py: the camera's option table and
-onboard ISP loops over a plant) share these methods; :data:`DRIVER_METHODS` names them and the tests check both classes carry every one.
+onboard ISP loops over a model + scene) share these methods; :data:`DRIVER_METHODS` names them and the tests check both classes carry every one.
 
     camera = open_camera("firmware_twin")             # or open_camera("real", serial="…")
     camera.start(RealsenseConfig().manual())

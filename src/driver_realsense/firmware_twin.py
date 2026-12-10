@@ -332,7 +332,7 @@ def _start(state: FirmwareState, config: RgbdConfig) -> FirmwareState:
 
 def step(state: FirmwareState, command: Command) -> tuple[FirmwareState, Reply]:
     """One command through the camera's firmware: ``(the state after, the reply)``. Pure: never raises for a refusal
-    (the reply carries a :class:`Fault` and the state is returned unchanged), never sleeps, never touches a plant."""
+    (the reply carries a :class:`Fault` and the state is returned unchanged), never sleeps, never touches the model or scene."""
 
     if isinstance(command, HardwareReset):
         return initial_state(state.model), Reply(command)

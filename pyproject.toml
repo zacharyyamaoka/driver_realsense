@@ -42,7 +42,7 @@ realsense-net = "driver_realsense.cli:main"
 realsense = "driver_realsense"
 
 [dependency-groups]
-# WHY like_keras in dev only (rung D3, examples/plot_03_like_keras_component.py): the driver never imports it; the
+# WHY like_keras in dev only (rung D3, examples/plot_02_like_keras_component.py): the driver never imports it; the
 # example and its test show the part as a like_keras component. Its `robot` extra is what like_keras.part needs.
 dev = ["pytest>=8", "like_keras[robot]", "robot-models-lib[mujoco]>=0.6.0"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.

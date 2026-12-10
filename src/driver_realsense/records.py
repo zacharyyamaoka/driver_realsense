@@ -255,7 +255,7 @@ class WorldSnapshot:
     WHY a value and not "the scene's own state": the camera's clock is the exposure schedule, not
     the servo ticks.  A caller that owns the physics (R4's runner) hands the world as it stood at
     ``time_s``; the camera draws it and never steps anything.  ``qpos`` is copied and frozen so
-    the plant stepping on afterwards cannot move a snapshot already taken.
+    the world stepping on afterwards cannot move a snapshot already taken.
     """
 
     time_s: float
