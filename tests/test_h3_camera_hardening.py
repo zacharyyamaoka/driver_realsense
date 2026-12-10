@@ -5,11 +5,10 @@ tests/test_h3_robot_description_cameras.py.
 
 What is pinned here (every new API is reached inside its test, so one missing piece fails one test):
 
-* 7: ``RgbdConfig().manual()`` on a 1920x1080 ``CameraModel`` either streams 640x480 through a
-  ``CameraModel.scaled_to`` readout of that calibration (the reported K IS a ``scaled_to`` result,
-  and the pixels are drawn with it), or refuses with a ``ValueError`` that names ``ColorConfig`` and
-  the model's 1920x1080. Today's refusal names neither ``ColorConfig`` nor the size to set. A
-  ``ColorConfig`` that matches the model keeps working (control).
+* 7: ``RgbdConfig().manual()`` over a 1920x1080 calibration (a robot_models ``PinholeCameraModel`` passed as the
+  twin's ``model=``) refuses with a ``ValueError`` that names ``ColorConfig`` and the model's 1920x1080: the twin never
+  rescales a calibration behind the caller's back. A ``ColorConfig`` that matches the model streams with the model's
+  K (control).
 * 8: two ``WorldSnapshot`` values at one time with different joint vectors are different worlds:
   unequal, and two keys in a set/dict. Equal (time, qpos) snapshots stay equal and hash equal.
 * 9: ``Intrinsics.from_realsense`` with an int-valued ``model`` stores
@@ -18,46 +17,45 @@ What is pinned here (every new API is reached inside its test, so one missing pi
   (``'distortion.inverse_brown_conrady'``) keeps working (control:
   ``bam_runtime.world.camera_model_from_record`` depends on it).
 * 10: a scene whose keyframe places a mocap body shows it there, on both camera paths (the scene's
-  fovy camera and a ``CameraModel``), from ``render_snapshot`` and from the paced ``render`` at
+  fovy camera and a calibrated mount), from ``at(snapshot)`` and from the paced ``advance_to`` at
   boot. The oracle is the same cell with the keyframe's placement baked into the body. A snapshot
-  frame never follows the live MjData's mocap (frame = f(snapshot, scene boot state)).
-* 11: ``MuJoCoRgbdScene`` resolves its model path at construction: a cwd change before
-  ``prepare`` neither breaks it nor silently swaps in a same-named scene from the new cwd.
-* 13: fovy-path depth parity holds at every carousel pose of the packaged sort cell, at the same
-  1e-5 m gate the t = 0 test uses. Measured on HEAD (MuJoCo 3.11, RTX 4080 SUPER, 2026-10-03): 16
-  of this test's 36 poses break it, worst 4.1e-5 m at 110 deg (a 72-pose sweep: worst 4.3e-5 m at
-  25 deg). The excess sits where two geoms interpenetrate (hub, arms, cargo), where the fovy frustum
-  and the focal-pixel frustum (fovy 42 vs 42.0000012 deg, ~1e-7 relative) pick different winners.
-  A scene whose fovy camera carries the compiled focal-pixel intrinsics of the K it reports
-  measured 0.0 m at every pose, so the gate can be met.
+  frame never follows the live world's mocap (frame = f(snapshot, scene boot state)).
+* 11: ``OwnedMujocoScene`` resolves its model path at construction: a later cwd change neither
+  breaks it nor silently swaps in a same-named scene from the new cwd.
+* 13: fovy-path depth parity holds at every carousel pose of the packaged sort cell, at the
+  1e-5 m gate. Measured on the OpenGL path (MuJoCo 3.11, RTX 4080 SUPER, 2026-10-03): 16 of 36
+  poses broke it where two geoms interpenetrate and the fovy frustum and the focal-pixel frustum
+  picked different winners. Since 2026-12-10 the scene is ray cast through the K it reports, so the
+  gate is held against an oracle that casts the same pixel-centre rays itself (tests/_ray_oracle.py).
 
-Constraint honoured (bam_runtime's F4 contract, tests/test_session_contract.py): colour is never
-pinned bit-exact, because NVIDIA's MSAA colour is not bit-reproducible; every pixel-truth gate here
-is on depth (single-sample), and colour is only shape-checked.
+Ported 2026-12-10 to robot_models' physics (docs/peps/0008): the scene is robot_models' ``MujocoScene`` behind
+``OwnedMujocoScene``; the old OpenGL pose renderer from bam_ws, the previous ruler, is gone with its dependency.
+
+Every pixel-truth gate here is on depth; colour is only shape-checked.
 
 Run from driver_realsense's own uv project:
 
     cd ~/driver_realsense
-    env -u VIRTUAL_ENV MUJOCO_GL=egl uv run --extra test pytest -q tests/test_h3_camera_hardening.py
+    env -u VIRTUAL_ENV uv run --extra test pytest -q tests/test_h3_camera_hardening.py
 """
 
 from __future__ import annotations
 
 import math
-import os
+import sys
 import types
 from pathlib import Path
 
-# WHY before mujoco is imported: EGL keeps rendering GPU-backed and display-free; a caller-set
-# MUJOCO_GL (osmesa on a GPU-less box) still wins.
-os.environ.setdefault("MUJOCO_GL", "egl")
+import mujoco
+import numpy as np
+import pytest
+from robot_models.sensors.camera_model import PinholeCameraModel
 
-import mujoco  # noqa: E402
-import numpy as np  # noqa: E402
-import pytest  # noqa: E402
+from driver_realsense import Intrinsics, RealSenseDigitalTwin, RgbdConfig, WorldSnapshot
+from driver_realsense.mujoco_scene import DEFAULT_SCENE_PATH, OwnedMujocoScene, optical_pose
 
-from driver_realsense import Intrinsics, RealSenseDigitalTwin, RgbdConfig, WorldSnapshot  # noqa: E402
-from driver_realsense.mujoco_scene import DEFAULT_SCENE_PATH, MuJoCoRgbdScene  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _ray_oracle as oracle  # noqa: E402
 
 WIDTH, HEIGHT = 640, 480
 DEPTH_TRUTH_TOLERANCE_M = 1e-6
@@ -151,38 +149,19 @@ def look_at_optical(position, target, up=(0.0, 0.0, 1.0)) -> np.ndarray:
     return transform
 
 
-def vga_camera_model():
-    """A 640x480 calibration with an off-centre, anisotropic K (sign slips and fx/fy swaps show)."""
-
-    from generic_rgbd_camera.model import CameraModel
-
-    mount = look_at_optical(CAMERA_POSITION, CAMERA_TARGET)
-    return CameraModel(
-        width=WIDTH,
-        height=HEIGHT,
-        fx=560.0,
-        fy=520.0,
-        cx=331.7,
-        cy=231.2,
-        T_parent_optical=tuple(mount.ravel()),
-    )
+MOUNT = look_at_optical(CAMERA_POSITION, CAMERA_TARGET)
 
 
-def d435_1080p_camera_model():
-    """The D435 colour stream's factory K at 1920x1080 (the numbers generic_rgbd_camera pins)."""
+def vga_camera_model() -> PinholeCameraModel:
+    """A 640x480 calibration with an off-centre, anisotropic K (sign slips and fx/fy swaps show); mount MOUNT."""
 
-    from generic_rgbd_camera.model import CameraModel
+    return PinholeCameraModel(width=WIDTH, height=HEIGHT, fx=560.0, fy=520.0, cx=331.7, cy=231.2)
 
-    mount = look_at_optical(CAMERA_POSITION, CAMERA_TARGET)
-    return CameraModel(
-        width=1920,
-        height=1080,
-        fx=1367.85,
-        fy=1367.81,
-        cx=961.95,
-        cy=531.22,
-        T_parent_optical=tuple(mount.ravel()),
-    )
+
+def d435_1080p_camera_model() -> PinholeCameraModel:
+    """The D435 colour stream's factory K at 1920x1080; mount MOUNT."""
+
+    return PinholeCameraModel(width=1920, height=1080, fx=1367.85, fy=1367.81, cx=961.95, cy=531.22)
 
 
 def write_cell(directory: Path, xml: str, name: str = "cell.xml") -> Path:
@@ -204,105 +183,36 @@ def depth_disagreement(depth, reference_depth) -> dict:
 # ========================================================== item 7: colour size vs the model
 
 
-def assert_is_a_scaled_readout(calibration, intrinsics) -> tuple[int, int]:
-    """``intrinsics`` must equal ``calibration.scaled_to(W, H, crop_px)`` for some whole-pixel crop.
-
-    The crop is solved from the focal ratio (scale = W / (W0 - 2 crop)), so both an anisotropic
-    resize (crop 0) and the D435's centre crop (240, 0) are admitted; the unscaled K, a naive c * s
-    centre (half a pixel off) and a K whose centre ignores the crop are not.
-    """
-
-    width, height = int(intrinsics.width), int(intrinsics.height)
-    crop_x = (calibration.width - width * calibration.fx / intrinsics.fx) / 2.0
-    crop_y = (calibration.height - height * calibration.fy / intrinsics.fy) / 2.0
-    assert crop_x >= -1e-6 and crop_y >= -1e-6, (crop_x, crop_y, intrinsics)
-    assert abs(crop_x - round(crop_x)) < 1e-6 and abs(crop_y - round(crop_y)) < 1e-6, (
-        f"no whole-pixel crop explains the reported focal lengths: crop=({crop_x}, {crop_y}), "
-        f"{intrinsics}"
-    )
-    crop_px = (int(round(crop_x)), int(round(crop_y)))
-    expected = calibration.scaled_to(width, height, crop_px)
-    reported = (intrinsics.fx, intrinsics.fy, intrinsics.ppx, intrinsics.ppy)
-    np.testing.assert_allclose(
-        reported,
-        (expected.fx, expected.fy, expected.cx, expected.cy),
-        rtol=0,
-        atol=1e-9,
-        err_msg=f"reported K is not CameraModel.scaled_to({width}, {height}, {crop_px})",
-    )
-    return crop_px
-
-
 def test_h3_item7_manual_config_on_a_1080p_model_streams_a_scaled_readout_or_names_colour_config(
     tmp_path,
 ):
-    """The README example: ``twin.start(RgbdConfig().manual())`` over a calibrated CameraModel.
+    """The README example: ``twin.start(RgbdConfig().manual())`` over a calibrated model.
 
-    Either outcome is a fix: the stream's model is derived with ``CameraModel.scaled_to`` (and the
-    scene draws the K it reports), or the refusal says the ``ColorConfig`` must match the model. A
-    refusal that names neither (today's message) or a "works" that reports the 1080p K at 640x480
-    is not.
+    The refusal must say the ``ColorConfig`` has to match the model, and name the model's size. A "works" that reports
+    the 1080p K at 640x480 is not a fix. (WHY only the refusal since 2026-12-10: robot_models' ``PinholeCameraModel``
+    has no scaled readout, and the twin never rescales a calibration silently.)
     """
-
-    from generic_rgbd_camera.model import CameraModel
-    from generic_rgbd_camera.render import PoseRenderer
 
     cell_path = write_cell(tmp_path, BAKED_CELL_XML)
     calibration = d435_1080p_camera_model()
 
     # Control: a ColorConfig that matches the model streams at the model's size with the model's K.
-    matched_scene = MuJoCoRgbdScene(cell_path, keyframe=None, camera_model=calibration)
-    try:
-        matched_twin = RealSenseDigitalTwin(matched_scene, seed=3)
-        matched_twin.start(RgbdConfig().manual().with_color(width=1920, height=1080))
-        matched = matched_twin.description.color_intrinsics
-        matched_k = (matched.fx, matched.fy, matched.ppx, matched.ppy)
-        assert (matched.width, matched.height) == (1920, 1080)
-        assert matched_k == (calibration.fx, calibration.fy, calibration.cx, calibration.cy)
-    finally:
-        matched_scene.close()
+    matched_scene = OwnedMujocoScene(cell_path, keyframe=None, camera_pose=optical_pose(MOUNT))
+    matched_twin = RealSenseDigitalTwin(matched_scene, model=calibration, seed=3)
+    matched_twin.start(RgbdConfig().manual().with_color(width=1920, height=1080))
+    matched = matched_twin.description.color_intrinsics
+    matched_k = (matched.fx, matched.fy, matched.ppx, matched.ppy)
+    assert (matched.width, matched.height) == (1920, 1080)
+    assert matched_k == (calibration.fx, calibration.fy, calibration.cx, calibration.cy)
 
-    scene = MuJoCoRgbdScene(cell_path, keyframe=None, camera_model=calibration)
-    try:
-        twin = RealSenseDigitalTwin(scene, seed=3)
-        try:
-            twin.start(RgbdConfig().manual())  # asks the ColorConfig default, 640x480
-        except ValueError as refusal:
-            message = str(refusal)
-            assert "ColorConfig" in message, (
-                f"the refusal must say the ColorConfig has to match the model: {message!r}"
-            )
-            assert "1920x1080" in message, f"the refusal must name the model's size: {message!r}"
-            return
-
-        reported = twin.description.color_intrinsics
-        assert (reported.width, reported.height) == (WIDTH, HEIGHT), reported
-        assert_is_a_scaled_readout(calibration, reported)
-        assert scene.intrinsics(WIDTH, HEIGHT) == reported
-
-        snapshot_qpos = np.zeros(scene.model.nq)
-        frame = twin.capture_snapshot(WorldSnapshot(time_s=0.1, qpos=snapshot_qpos))
-        assert frame.rgb.shape == (HEIGHT, WIDTH, 3) and frame.depth_m.shape == (HEIGHT, WIDTH)
-
-        # Pixel truth: the scene draws the K it reports, from the calibration's own mount.
-        _, depth = scene.render_snapshot(WorldSnapshot(time_s=0.1, qpos=snapshot_qpos))
-        drawn_model = CameraModel(
-            width=WIDTH,
-            height=HEIGHT,
-            fx=reported.fx,
-            fy=reported.fy,
-            cx=reported.ppx,
-            cy=reported.ppy,
-            T_parent_optical=calibration.T_parent_optical,
-        )
-        with PoseRenderer(cell_path.read_text(), drawn_model) as renderer:
-            reference = renderer.render(qpos=snapshot_qpos, channels=("depth",))
-        report = depth_disagreement(depth, reference.depth_m)
-        assert report["max_m"] <= DEPTH_TRUTH_TOLERANCE_M, (
-            f"the scene does not draw the K it reports: {report}"
-        )
-    finally:
-        scene.close()
+    scene = OwnedMujocoScene(cell_path, keyframe=None, camera_pose=optical_pose(MOUNT))
+    twin = RealSenseDigitalTwin(scene, model=calibration, seed=3)
+    with pytest.raises(ValueError) as refusal:
+        twin.start(RgbdConfig().manual())  # asks the ColorConfig default, 640x480
+    message = str(refusal.value)
+    assert "ColorConfig" in message, f"the refusal must say the ColorConfig has to match the model: {message!r}"
+    assert "1920x1080" in message, f"the refusal must name the model's size: {message!r}"
+    assert not twin.state.streaming, "a refused start must not leave the twin streaming"
 
 
 # ========================================================== item 8: snapshot identity
@@ -406,25 +316,26 @@ def test_h3_item9_the_sdk_enum_itself_keeps_working():
 CAMERA_PATHS = ("fovy_camera", "camera_model")
 
 
-def build_scene(cell_path: Path, camera_path: str, *, keyframe: str | None) -> MuJoCoRgbdScene:
-    camera_model = vga_camera_model() if camera_path == "camera_model" else None
-    scene = MuJoCoRgbdScene(cell_path, keyframe=keyframe, camera_model=camera_model)
-    scene.prepare(WIDTH, HEIGHT)
-    return scene
+def build_scene(cell_path: Path, camera_path: str, *, keyframe: str | None):
+    """``(scene, lens)``: the fovy path draws through the MJCF camera's own pinhole, the calibrated path through the
+    VGA calibration from MOUNT."""
+
+    if camera_path == "camera_model":
+        scene = OwnedMujocoScene(cell_path, keyframe=keyframe, camera_pose=optical_pose(MOUNT))
+        return scene, vga_camera_model()
+    scene = OwnedMujocoScene(cell_path, keyframe=keyframe)
+    return scene, scene.default_camera(WIDTH, HEIGHT)
+
+
+def snapshot_depth(scene, lens, qpos) -> np.ndarray:
+    return np.array(scene.at(WorldSnapshot(time_s=0.0, qpos=np.asarray(qpos, dtype=float))).look(lens).depth_m)
 
 
 def baked_reference_depth(tmp_path: Path, camera_path: str) -> np.ndarray:
     """The depth the keyframed cell must show: the same cell, the placement baked into the body."""
 
-    baked_cell = write_cell(tmp_path / "baked", BAKED_CELL_XML)
-    baked_scene = build_scene(baked_cell, camera_path, keyframe=None)
-    try:
-        _, depth = baked_scene.render_snapshot(
-            WorldSnapshot(time_s=0.0, qpos=np.array([HINGE_KEYFRAME_RAD]))
-        )
-        return np.array(depth)
-    finally:
-        baked_scene.close()
+    baked_scene, lens = build_scene(write_cell(tmp_path / "baked", BAKED_CELL_XML), camera_path, keyframe=None)
+    return snapshot_depth(baked_scene, lens, [HINGE_KEYFRAME_RAD])
 
 
 @pytest.mark.parametrize("camera_path", CAMERA_PATHS)
@@ -432,15 +343,10 @@ def test_h3_item10_the_oracle_sees_the_marker(tmp_path, camera_path):
     """Ruler self-check: the keyframe's marker placement is visible, so ignoring it cannot pass."""
 
     expected = baked_reference_depth(tmp_path, camera_path)
-    hidden_scene = build_scene(
+    hidden_scene, lens = build_scene(
         write_cell(tmp_path / "keyframed", KEYFRAMED_CELL_XML), camera_path, keyframe=None
     )
-    try:
-        _, depth_without_marker = hidden_scene.render_snapshot(
-            WorldSnapshot(time_s=0.0, qpos=np.array([HINGE_KEYFRAME_RAD]))
-        )
-    finally:
-        hidden_scene.close()
+    depth_without_marker = snapshot_depth(hidden_scene, lens, [HINGE_KEYFRAME_RAD])
     report = depth_disagreement(depth_without_marker, expected)
     assert report["pixels_over_1cm"] >= 2000, f"the marker barely shows: {report}"
 
@@ -448,42 +354,37 @@ def test_h3_item10_the_oracle_sees_the_marker(tmp_path, camera_path):
 @pytest.mark.parametrize("camera_path", CAMERA_PATHS)
 def test_h3_item10_snapshot_shows_mocap_where_the_keyframe_places_it(tmp_path, camera_path):
     expected = baked_reference_depth(tmp_path, camera_path)
-    scene = build_scene(
+    scene, lens = build_scene(
         write_cell(tmp_path / "keyframed", KEYFRAMED_CELL_XML), camera_path, keyframe="placed"
     )
-    try:
-        assert scene.data.qpos.tolist() == [HINGE_KEYFRAME_RAD]  # the keyframe did load
-        _, depth = scene.render_snapshot(WorldSnapshot(time_s=0.0, qpos=scene.data.qpos.copy()))
-        report = depth_disagreement(depth, expected)
-        assert report["max_m"] <= DEPTH_TRUTH_TOLERANCE_M, (
-            f"{camera_path}: render_snapshot does not show the keyframe's mocap placement: {report}"
-        )
-    finally:
-        scene.close()
+    assert scene.world.data.qpos.tolist() == [HINGE_KEYFRAME_RAD]  # the keyframe did load
+    depth = snapshot_depth(scene, lens, scene.world.data.qpos.copy())
+    report = depth_disagreement(depth, expected)
+    assert report["max_m"] <= DEPTH_TRUTH_TOLERANCE_M, (
+        f"{camera_path}: at(snapshot) does not show the keyframe's mocap placement: {report}"
+    )
 
 
 @pytest.mark.parametrize("camera_path", CAMERA_PATHS)
 def test_h3_item10_paced_render_at_boot_shows_the_keyframed_mocap(tmp_path, camera_path):
-    """Sibling path: ``render(0.0)`` steps nothing; it must draw the keyframed world it booted."""
+    """Sibling path: ``advance_to(0.0)`` steps nothing; it must show the keyframed world it booted."""
 
     expected = baked_reference_depth(tmp_path, camera_path)
-    scene = build_scene(
+    scene, lens = build_scene(
         write_cell(tmp_path / "keyframed", KEYFRAMED_CELL_XML), camera_path, keyframe="placed"
     )
-    try:
-        _, depth = scene.render(0.0)
-        assert scene.data.time == 0.0
-        report = depth_disagreement(depth, expected)
-        assert report["max_m"] <= DEPTH_TRUTH_TOLERANCE_M, (
-            f"{camera_path}: paced render at boot does not show the keyframed mocap: {report}"
-        )
-    finally:
-        scene.close()
+    scene.advance_to(0.0)
+    depth = scene.look(lens).depth_m
+    assert scene.world.data.time == 0.0
+    report = depth_disagreement(depth, expected)
+    assert report["max_m"] <= DEPTH_TRUTH_TOLERANCE_M, (
+        f"{camera_path}: paced view at boot does not show the keyframed mocap: {report}"
+    )
 
 
 @pytest.mark.parametrize("camera_path", CAMERA_PATHS)
 def test_h3_item10_a_snapshot_never_follows_the_live_mocap(tmp_path, camera_path):
-    """Mutant guard: copying the LIVE MjData's mocap into the snapshot's world would pass the
+    """Mutant guard: copying the LIVE world's mocap into the snapshot's world would pass the
     keyframe test at boot, and then draw whatever the paced path last left there.
 
     WHY that is wrong: a snapshot is a value (time, qpos); its frame must be a function of it and of
@@ -491,21 +392,16 @@ def test_h3_item10_a_snapshot_never_follows_the_live_mocap(tmp_path, camera_path
     """
 
     expected = baked_reference_depth(tmp_path, camera_path)
-    scene = build_scene(
+    scene, lens = build_scene(
         write_cell(tmp_path / "keyframed", KEYFRAMED_CELL_XML), camera_path, keyframe="placed"
     )
-    try:
-        scene.data.mocap_pos[0] = MARKER_LIVE_POS
-        mujoco.mj_forward(scene.model, scene.data)
-        _, depth = scene.render_snapshot(
-            WorldSnapshot(time_s=0.0, qpos=np.array([HINGE_KEYFRAME_RAD]))
-        )
-        report = depth_disagreement(depth, expected)
-        assert report["max_m"] <= DEPTH_TRUTH_TOLERANCE_M, (
-            f"{camera_path}: the snapshot followed the live mocap: {report}"
-        )
-    finally:
-        scene.close()
+    scene.world.data.mocap_pos[0] = MARKER_LIVE_POS
+    mujoco.mj_forward(scene.world.model, scene.world.data)
+    depth = snapshot_depth(scene, lens, [HINGE_KEYFRAME_RAD])
+    report = depth_disagreement(depth, expected)
+    assert report["max_m"] <= DEPTH_TRUTH_TOLERANCE_M, (
+        f"{camera_path}: the snapshot followed the live mocap: {report}"
+    )
 
 
 # ========================================================== item 11: model path
@@ -513,13 +409,11 @@ def test_h3_item10_a_snapshot_never_follows_the_live_mocap(tmp_path, camera_path
 
 @pytest.mark.parametrize("camera_path", CAMERA_PATHS)
 def test_h3_item11_scene_path_is_resolved_at_construction(tmp_path, monkeypatch, camera_path):
-    """A cwd change between ``__init__`` and ``prepare`` must not break or redirect the scene.
+    """A cwd change after ``__init__`` must not break or redirect the scene.
 
     Mutant guard: ``elsewhere/`` holds a DIFFERENT ``cell.xml`` (no marker, a far wall). A scene
-    that resolves its relative path late (at ``prepare``) does not crash, it draws the decoy.
+    that resolved its relative path late would not crash, it would draw the decoy.
     """
-
-    from generic_rgbd_camera.render import PoseRenderer
 
     home = tmp_path / "home"
     cell_path = write_cell(home, BAKED_CELL_XML)
@@ -533,32 +427,26 @@ def test_h3_item11_scene_path_is_resolved_at_construction(tmp_path, monkeypatch,
     write_cell(elsewhere, decoy_xml)
 
     monkeypatch.chdir(home)
-    camera_model = vga_camera_model() if camera_path == "camera_model" else None
-    scene = MuJoCoRgbdScene("cell.xml", keyframe=None, camera_model=camera_model)
-    try:
-        assert Path(scene.model_path).is_absolute(), scene.model_path
-        assert Path(scene.model_path).samefile(cell_path)
-        monkeypatch.chdir(elsewhere)
-        scene.prepare(WIDTH, HEIGHT)
-        qpos = np.array([HINGE_KEYFRAME_RAD])
-        _, depth = scene.render_snapshot(WorldSnapshot(time_s=0.0, qpos=qpos))
-    finally:
-        scene.close()
+    camera_pose = optical_pose(MOUNT) if camera_path == "camera_model" else None
+    scene = OwnedMujocoScene("cell.xml", keyframe=None, camera_pose=camera_pose)
+    assert Path(scene.model_path).is_absolute(), scene.model_path
+    assert Path(scene.model_path).samefile(cell_path)
+    monkeypatch.chdir(elsewhere)
+    lens = vga_camera_model() if camera_path == "camera_model" else scene.default_camera(WIDTH, HEIGHT)
+    qpos = np.array([HINGE_KEYFRAME_RAD])
+    depth = snapshot_depth(scene, lens, qpos)
 
     monkeypatch.chdir(home)
-    reference_scene = build_scene(cell_path, camera_path, keyframe=None)
-    try:
-        _, expected = reference_scene.render_snapshot(WorldSnapshot(time_s=0.0, qpos=qpos))
-    finally:
-        reference_scene.close()
+    reference_scene, reference_lens = build_scene(cell_path, camera_path, keyframe=None)
+    expected = snapshot_depth(reference_scene, reference_lens, qpos)
     report = depth_disagreement(depth, expected)
     assert report["max_m"] <= DEPTH_TRUTH_TOLERANCE_M, (
         f"{camera_path}: after a cwd change the scene drew another scene: {report}"
     )
     if camera_path == "camera_model":
-        # And it is the camera model's picture of the cell it was built on (not just consistent).
-        with PoseRenderer(cell_path, camera_model) as renderer:
-            truth = renderer.render(qpos=qpos, channels=("depth",)).depth_m
+        # And it is the calibration's picture of the cell it was built on (not just consistent).
+        truth = oracle.view(cell_path, qpos=qpos, mount=MOUNT, width=WIDTH, height=HEIGHT, fx=lens.fx, fy=lens.fy,
+                            cx=lens.cx, cy=lens.cy).depth_m
         assert depth_disagreement(depth, truth)["max_m"] <= DEPTH_TRUTH_TOLERANCE_M
 
 
@@ -567,67 +455,43 @@ def test_h3_item11_scene_path_is_resolved_at_construction(tmp_path, monkeypatch,
 CAROUSEL_POSES_RAD = tuple(index * math.radians(10.0) for index in range(36))
 
 
-def fovy_scene_and_its_reported_renderer():
-    """The packaged sort cell's fovy camera, and PoseRenderer at the K and optical pose it reports.
+def fovy_scene_and_its_reported_lens():
+    """The packaged sort cell's fovy camera, the pinhole it reports and the camera's optical mount at boot (a
+    targetbody camera on a fixed target: the mount does not move with the carousel)."""
 
-    The ruler of test_shared_camera_model.py::test_default_scene_reports_the_intrinsics_it_renders.
-    """
-
-    from generic_rgbd_camera.model import CameraModel
-    from generic_rgbd_camera.render import PoseRenderer
-
-    scene = MuJoCoRgbdScene()
-    scene.prepare(WIDTH, HEIGHT)
-    intrinsics = scene.intrinsics(WIDTH, HEIGHT)
-    camera_id = mujoco.mj_name2id(scene.model, mujoco.mjtObj.mjOBJ_CAMERA, "rgbd")
-    mujoco.mj_kinematics(scene.model, scene.data)
-    mujoco.mj_camlight(scene.model, scene.data)
-    mount = np.eye(4)
-    mount[:3, :3] = scene.data.cam_xmat[camera_id].reshape(3, 3) @ np.diag([1.0, -1.0, -1.0])
-    mount[:3, 3] = scene.data.cam_xpos[camera_id]
-    reported = CameraModel(
-        width=WIDTH,
-        height=HEIGHT,
-        fx=intrinsics.fx,
-        fy=intrinsics.fy,
-        cx=intrinsics.ppx,
-        cy=intrinsics.ppy,
-        T_parent_optical=tuple(mount.ravel()),
-    )
-    return scene, PoseRenderer(DEFAULT_SCENE_PATH.read_text(), reported)
+    scene = OwnedMujocoScene()
+    lens = scene.default_camera(WIDTH, HEIGHT)
+    data = oracle.placed(oracle.load(DEFAULT_SCENE_PATH), None, "spinning")
+    mount = oracle.camera_mount(scene.world.model, data, "rgbd")
+    return scene, lens, mount
 
 
 def test_h3_item13_fovy_depth_parity_holds_at_every_carousel_pose():
-    scene, renderer = fovy_scene_and_its_reported_renderer()
-    try:
-        boot_qpos = scene.data.qpos.copy()
-        per_pose_max_m = {}
-        reference_depths = {}
-        for angle_rad in CAROUSEL_POSES_RAD:
-            qpos = boot_qpos.copy()
-            qpos[0] = angle_rad  # the carousel's spin joint
-            _, depth = scene.render_snapshot(WorldSnapshot(time_s=0.0, qpos=qpos))
-            reference = renderer.render(qpos=qpos, channels=("depth",)).depth_m
-            # The fovy path never zeroes "nothing hit"; the sort cell's back wall fills every pixel.
-            assert np.count_nonzero(reference == 0.0) == 0, "the sort cell no longer fills the view"
-            per_pose_max_m[round(math.degrees(angle_rad))] = depth_disagreement(
-                depth, reference
-            )["max_m"]
-            reference_depths[round(math.degrees(angle_rad))] = reference
+    scene, lens, mount = fovy_scene_and_its_reported_lens()
+    boot_qpos = scene.world.data.qpos.copy()
+    per_pose_max_m = {}
+    reference_depths = {}
+    for angle_rad in CAROUSEL_POSES_RAD:
+        qpos = boot_qpos.copy()
+        qpos[0] = angle_rad  # the carousel's spin joint
+        depth = snapshot_depth(scene, lens, qpos)
+        reference = oracle.view(DEFAULT_SCENE_PATH, qpos=qpos, mount=mount, keyframe="spinning", width=WIDTH,
+                                height=HEIGHT, fx=lens.fx, fy=lens.fy, cx=lens.cx, cy=lens.cy).depth_m
+        # The sort cell's back wall fills every pixel: "nothing hit" never happens here.
+        assert np.count_nonzero(reference == 0.0) == 0, "the sort cell no longer fills the view"
+        per_pose_max_m[round(math.degrees(angle_rad))] = depth_disagreement(depth, reference)["max_m"]
+        reference_depths[round(math.degrees(angle_rad))] = reference
 
-        # Ruler self-check: the sweep really moves the carousel through the image.
-        moved = depth_disagreement(reference_depths[0], reference_depths[90])["pixels_over_1cm"]
-        assert moved >= 1000, f"the carousel sweep barely changes the image ({moved} pixels)"
+    # Ruler self-check: the sweep really moves the carousel through the image.
+    moved = depth_disagreement(reference_depths[0], reference_depths[90])["pixels_over_1cm"]
+    assert moved >= 1000, f"the carousel sweep barely changes the image ({moved} pixels)"
 
-        over_gate = {
-            angle_deg: error_m
-            for angle_deg, error_m in per_pose_max_m.items()
-            if error_m > FOVY_DEPTH_PARITY_GATE_M
-        }
-        assert not over_gate, (
-            f"fovy-path depth parity breaks the {FOVY_DEPTH_PARITY_GATE_M:g} m gate at "
-            f"{len(over_gate)}/{len(per_pose_max_m)} poses (deg: max m): {over_gate}"
-        )
-    finally:
-        renderer.close()
-        scene.close()
+    over_gate = {
+        angle_deg: error_m
+        for angle_deg, error_m in per_pose_max_m.items()
+        if error_m > FOVY_DEPTH_PARITY_GATE_M
+    }
+    assert not over_gate, (
+        f"fovy-path depth parity breaks the {FOVY_DEPTH_PARITY_GATE_M:g} m gate at "
+        f"{len(over_gate)}/{len(per_pose_max_m)} poses (deg: max m): {over_gate}"
+    )

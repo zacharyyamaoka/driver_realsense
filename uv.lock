@@ -223,6 +223,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },
+    { name = "robot-models-lib" },
     { name = "robot-msgs" },
 ]
 
@@ -238,21 +239,20 @@ robot-models = [
     { name = "robot-models-lib" },
 ]
 sim = [
-    { name = "generic-rgbd-camera", extra = ["mujoco"] },
-    { name = "mujoco" },
+    { name = "robot-models-lib", extra = ["mujoco"] },
 ]
 test = [
-    { name = "generic-rgbd-camera", extra = ["mujoco"] },
     { name = "imageio" },
-    { name = "mujoco" },
     { name = "pyrealsense2" },
     { name = "pytest" },
-    { name = "robot-models-lib" },
+    { name = "robot-models-lib", extra = ["mujoco"] },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "like-keras", extra = ["robot"] },
     { name = "pytest" },
+    { name = "robot-models-lib", extra = ["mujoco"] },
 ]
 docs = [
     { name = "mkdocs" },
@@ -265,24 +265,26 @@ docs = [
 [package.metadata]
 requires-dist = [
     { name = "dora-rs", marker = "extra == 'dora'", specifier = "==0.5.0" },
-    { name = "generic-rgbd-camera", extras = ["mujoco"], marker = "extra == 'sim'", directory = "/home/bam/bam_ws/src/core/mdp/agent/sensors/generic_rgbd_camera" },
-    { name = "generic-rgbd-camera", extras = ["mujoco"], marker = "extra == 'test'", directory = "/home/bam/bam_ws/src/core/mdp/agent/sensors/generic_rgbd_camera" },
     { name = "imageio", marker = "extra == 'test'", specifier = ">=2.34" },
-    { name = "mujoco", marker = "extra == 'sim'", specifier = ">=3.1" },
-    { name = "mujoco", marker = "extra == 'test'", specifier = ">=3.1" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pyarrow", marker = "extra == 'dora'", specifier = ">=15" },
     { name = "pyrealsense2", marker = "extra == 'real'", specifier = "==2.58.3.10794" },
     { name = "pyrealsense2", marker = "extra == 'test'", specifier = "==2.58.3.10794" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
-    { name = "robot-models-lib", marker = "extra == 'robot-models'", git = "https://github.com/zacharyyamaoka/robot_models?rev=87d7d21" },
-    { name = "robot-models-lib", marker = "extra == 'test'", git = "https://github.com/zacharyyamaoka/robot_models?rev=87d7d21" },
+    { name = "robot-models-lib", git = "https://github.com/zacharyyamaoka/robot_models?rev=88a7931" },
+    { name = "robot-models-lib", marker = "extra == 'robot-models'", git = "https://github.com/zacharyyamaoka/robot_models?rev=88a7931" },
+    { name = "robot-models-lib", extras = ["mujoco"], marker = "extra == 'sim'", git = "https://github.com/zacharyyamaoka/robot_models?rev=88a7931" },
+    { name = "robot-models-lib", extras = ["mujoco"], marker = "extra == 'test'", git = "https://github.com/zacharyyamaoka/robot_models?rev=88a7931" },
     { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=57a8121" },
 ]
 provides-extras = ["real", "sim", "dora", "robot-models", "test"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]
+dev = [
+    { name = "like-keras", extras = ["robot"], git = "https://github.com/zacharyyamaoka/like_keras?rev=c0a75ad" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "robot-models-lib", extras = ["mujoco"], git = "https://github.com/zacharyyamaoka/robot_models?rev=88a7931" },
+]
 docs = [
     { name = "mkdocs", specifier = ">=1.6,<2" },
     { name = "mkdocs-gallery", specifier = ">=0.10" },
@@ -290,30 +292,6 @@ docs = [
     { name = "mkdocstrings", extras = ["python"], specifier = ">=0.29" },
     { name = "pillow", specifier = ">=11" },
 ]
-
-[[package]]
-name = "generic-rgbd-camera"
-version = "0.1.0"
-source = { directory = "/home/bam/bam_ws/src/core/mdp/agent/sensors/generic_rgbd_camera" }
-dependencies = [
-    { name = "numpy" },
-]
-
-[package.optional-dependencies]
-mujoco = [
-    { name = "mujoco" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "intel-rgbd", extras = ["sim"], marker = "extra == 'test'", editable = "../bam_ws/src/core/mdp/agent/sensors/intel_rgbd" },
-    { name = "mujoco", marker = "extra == 'mujoco'", specifier = ">=3.3" },
-    { name = "numpy", specifier = ">=1.26" },
-    { name = "opencv-contrib-python-headless", marker = "extra == 'cv'", specifier = ">=4.8,<4.12" },
-    { name = "pin", marker = "extra == 'kinsim'", specifier = "==3.8.0" },
-    { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
-]
-provides-extras = ["mujoco", "kinsim", "cv", "test"]
 
 [[package]]
 name = "ghp-import"
@@ -393,6 +371,16 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/df/bf/f7da0350254c0ed7c72f3e33cef02e048281fec7ecec5f032d4aac52226b/jinja2-3.1.6.tar.gz", hash = "sha256:0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d", size = 245115, upload-time = "2025-03-05T20:05:02.478Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl", hash = "sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67", size = 134899, upload-time = "2025-03-05T20:05:00.369Z" },
+]
+
+[[package]]
+name = "like-keras"
+version = "0.1.0"
+source = { git = "https://github.com/zacharyyamaoka/like_keras?rev=c0a75ad#c0a75ad30c77f260d125c69d99be4f500eccad06" }
+
+[package.optional-dependencies]
+robot = [
+    { name = "robot-msgs" },
 ]
 
 [[package]]
@@ -1168,11 +1156,16 @@ wheels = [
 
 [[package]]
 name = "robot-models-lib"
-version = "0.5.0"
-source = { git = "https://github.com/zacharyyamaoka/robot_models?rev=87d7d21#87d7d21f224e58867cb46cef9ede7291e69278a7" }
+version = "0.6.0"
+source = { git = "https://github.com/zacharyyamaoka/robot_models?rev=88a7931#88a7931e917425fc939783727ff5a97859093402" }
 dependencies = [
     { name = "numpy" },
     { name = "robot-msgs" },
+]
+
+[package.optional-dependencies]
+mujoco = [
+    { name = "mujoco" },
 ]
 
 [[package]]

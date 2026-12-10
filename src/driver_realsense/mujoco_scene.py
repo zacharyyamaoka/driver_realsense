@@ -1,269 +1,175 @@
-"""The default plant behind the firmware twin's plug: an owned MuJoCo scene rendered as ideal RGBD.
+"""The packaged sort cell as a robot_models scene: the smallest MuJoCo piece this driver still keeps.
 
-**MOVES TO robot_models.** This is physics and rendering, not camera firmware (Zach, 2026-12-10: the physics behind a
-twin "belongs to robot models not sim2real"). It stays here, behind :class:`driver_realsense.plant.Plant`, only until
-robot_models has a camera-world module to receive it; this lane may not edit robot_models. Nothing in the firmware
-twin depends on it except as the default plug (``FirmwareTwin(scene=None)``). See README "Left".
+The physics moved to robot_models (docs/peps/0008, Zach, 2026-12-10: "a twin copies software, a model approximates
+physics"): a MuJoCo world is robot_models' :class:`~robot_models.mujoco_world.MujocoWorld`, and what a camera sees in
+it is :class:`~robot_models.mujoco_world.MujocoScene` (CPU ray casting: no GL, no display, runs in the device-free
+sandbox). The firmware twin develops what ``PinholeCameraModel.render(scene, settings)`` returns; it never draws.
 
-The firmware twin (:class:`driver_realsense.firmware_twin.FirmwareTwin`) is plant-agnostic;
-anything satisfying :class:`driver_realsense.plant.Plant` works.  This
-default implementation renders the packaged waste-sort cell with a camera
-whose vertical FOV matches the D435 RGB module, and returns *ideal* pixels
-— the twin's ISP model owns every camera imperfection.
+What stays here, because robot_models has no equivalent (each is a few lines):
 
-Two ways to say where the camera is:
+- the packaged waste-sort cell (``scenes/sort_cell.xml``, :data:`DEFAULT_SCENE_PATH`) and its boot keyframe;
+- :class:`OwnedMujocoScene`: a scene over a world the camera owns when nothing else steps it. ``advance_to(t)`` steps
+  that world on the twin's frame clock (robot_models' ``MujocoScene`` never steps), ``at(snapshot)`` draws a
+  :class:`~driver_realsense.records.WorldSnapshot` on a private copy of the world (never stepping, never touching the
+  live data), ``reset()`` goes back to the boot keyframe;
+- a calibrated mount (``camera_pose=``): the optical frame in the world, used instead of the MJCF camera, so the
+  calibration owns pose (the intrinsics are the twin's ``model=``, a robot_models ``PinholeCameraModel``);
+- :meth:`OwnedMujocoScene.default_camera`: the pinhole the MJCF camera's ``fovy`` implies, at the OpenCV centre;
+- the scene file's lighting level (:func:`illumination_of`, MJCF ``<custom><numeric name="illumination">``): an unlit
+  ray cast reads each surface's albedo at full light, so a cell says how brightly it is lit.
 
-- the scene's own MJCF ``<camera>`` (default): a pinhole from ``fovy``;
-- a ``generic_rgbd_camera.CameraModel`` (``camera_model=``): the calibrated K and
-  optical-frame mount, drawn by ``generic_rgbd_camera.PoseRenderer`` so this twin, the
-  kinematic tape and the real D435 path share one set of OpenCV/MuJoCo conversions.
-
-Either way a frame can be drawn from the scene's own physics (:meth:`render`, which steps it) or
-from a caller-supplied :class:`~driver_realsense.records.WorldSnapshot` (:meth:`render_snapshot`, which
-never steps anything).
+A camera in a world someone else steps (an arm's servo twins on one ``MujocoWorld``) uses robot_models'
+``MujocoScene(world, camera_name)`` directly: ``FirmwareTwin(scene=MujocoScene(world, "overhead"), model=optics)``.
 """
 
 from __future__ import annotations
 
 import math
-import os
 from pathlib import Path
 
+import mujoco
 import numpy as np
+from robot_models.mujoco_world import MujocoScene, MujocoWorld
+from robot_models.sensors.camera_model import PinholeCameraModel, SceneView
+from robot_msgs.geometry import Pose
 
-from .records import Intrinsics, WorldSnapshot
-
-MOVES_TO = "robot_models"  # WHY a constant: tests and docs name what still has to move, so it cannot be forgotten
-
-# EGL keeps offscreen rendering GPU-backed and display-free on Linux;
-# a caller-set MUJOCO_GL always wins.
-os.environ.setdefault("MUJOCO_GL", "egl")
+from .records import WorldSnapshot
 
 DEFAULT_SCENE_PATH = Path(__file__).resolve().parent / "scenes" / "sort_cell.xml"
-
-# WHY depth (a truth channel) is never multisampled: an MSAA resolve takes one sample off the pixel
-# centre, which biases depth on tilted planes by millimetres.  Colour keeps the model's own
-# multisampling (a lens blurs edges).  Same rule as generic_rgbd_camera.render.PoseRenderer, whose
-# pixels this scene must reproduce.  offsamples is read when a Renderer is constructed.
-TRUTH_OFFSAMPLES = 0
+DEFAULT_CAMERA = "rgbd"
+DEFAULT_KEYFRAME = "spinning"
 
 
-class MuJoCoRgbdScene:
-    """Owns one MuJoCo model/data pair and renders aligned ideal RGB + depth."""
+def reset_to_keyframe(world: MujocoWorld, data: mujoco.MjData, keyframe: str | None) -> None:
+    """``data`` back to the world's boot state: MJCF defaults, then the keyframe (qpos, ctrl, mocap) if it exists."""
 
-    def __init__(
-        self,
-        model_path: str | Path = DEFAULT_SCENE_PATH,
-        *,
-        camera: str = "rgbd",
-        keyframe: str | None = "spinning",
-        camera_model: object | None = None,
-    ):
-        import mujoco
+    mujoco.mj_resetData(world.model, data)
+    if keyframe is not None:
+        key_id = mujoco.mj_name2id(world.model, mujoco.mjtObj.mjOBJ_KEY, keyframe)
+        if key_id >= 0:
+            mujoco.mj_resetDataKeyframe(world.model, data, key_id)
 
-        self._mujoco = mujoco
-        # WHY resolved here: a relative path read again at prepare() (PoseRenderer reloads it) would
-        # follow a cwd change and could silently load a same-named scene from somewhere else.
+
+ILLUMINATION_NUMERIC = "illumination"
+
+
+def illumination_of(world: MujocoWorld) -> float:
+    """The scene file's declared lighting level (``<custom><numeric name="illumination" data="..."/>``), else 1."""
+
+    numeric_id = mujoco.mj_name2id(world.model, mujoco.mjtObj.mjOBJ_NUMERIC, ILLUMINATION_NUMERIC)
+    if numeric_id < 0:
+        return 1.0
+    return float(world.model.numeric_data[world.model.numeric_adr[numeric_id]])
+
+
+def place_bodies(world: MujocoWorld, data: mujoco.MjData) -> None:
+    """Positions of bodies, geoms and cameras from ``data.qpos``, without moving the integration state.
+
+    WHY after every step: ``mj_step`` computes positions BEFORE it integrates, so a ray cast straight after a step
+    would show the world one physics step stale; and only ``mj_camlight`` places tracking cameras.
+    """
+
+    mujoco.mj_kinematics(world.model, data)
+    mujoco.mj_camlight(world.model, data)
+
+
+class MountedMujocoScene(MujocoScene):
+    """robot_models' ``MujocoScene`` with an optional fixed mount: ``camera_pose`` (the optical frame in the world)
+    replaces the MJCF camera; ``None`` uses it. A look with an explicit ``camera_pose`` still wins. The radiance is
+    robot_models' albedo times the scene file's declared illumination (:func:`illumination_of`)."""
+
+    def __init__(self, world: MujocoWorld, camera_name: str = DEFAULT_CAMERA, *, camera_pose: Pose | None = None,
+                 max_depth_m: float = 100.0):
+        if camera_pose is None:
+            super().__init__(world, camera_name, max_depth_m=max_depth_m)
+        else:
+            # WHY no MJCF camera needed: a calibrated mount owns the pose, so the scene file may not have the camera.
+            self.world, self.camera_name, self.max_depth_m = world, camera_name, float(max_depth_m)
+            self.camera_id = mujoco.mj_name2id(world.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name)
+        self.mount = camera_pose
+        self.illumination = illumination_of(world)
+
+    def look(self, camera: PinholeCameraModel, camera_pose: Pose | None = None) -> SceneView:
+        view = super().look(camera, camera_pose if camera_pose is not None else self.mount)
+        if self.illumination == 1.0:
+            return view
+        return SceneView(radiance=view.radiance * self.illumination, depth_m=view.depth_m)
+
+
+class OwnedMujocoScene(MountedMujocoScene):
+    """A MuJoCo world this camera owns, seen from one camera (default: the packaged sort cell, its ``rgbd`` camera).
+
+    ``world`` is a robot_models ``MujocoWorld`` loaded from ``model_path`` (resolved at construction, so a later cwd
+    change cannot swap in another file). The twin calls ``advance_to(t)`` before each paced frame, ``at(snapshot)``
+    for a frame on someone else's clock and ``reset()`` on a hardware reset.
+    """
+
+    def __init__(self, model_path: str | Path = DEFAULT_SCENE_PATH, *, camera: str = DEFAULT_CAMERA,
+                 keyframe: str | None = DEFAULT_KEYFRAME, camera_pose: Pose | None = None):
         self.model_path = Path(model_path).resolve()
-        self.camera = camera
         self.keyframe = keyframe
-        # WHY a camera_model replaces the MJCF camera outright: the calibration owns pose and
-        # intrinsics, so the scene's "rgbd" camera (if any) is ignored, never blended with it.
-        self.camera_model = camera_model
-        self.model = mujoco.MjModel.from_xml_path(str(self.model_path))
-        self.data = mujoco.MjData(self.model)
-        self._rgb_renderer: object | None = None
-        self._depth_renderer: object | None = None
-        self._pose_renderer: object | None = None
-        self._snapshot_data: object | None = None
-        self._size: tuple[int, int] | None = None
+        super().__init__(MujocoWorld.from_path(self.model_path), camera, camera_pose=camera_pose)
+        self._snapshot_world: MujocoWorld | None = None
         self.reset()
 
-    def prepare(self, width: int, height: int) -> None:
-        """(Re)build renderers for one output size."""
+    # ---- the world's own clock
+    def advance_to(self, time_s: float) -> None:
+        """Step the owned world until its clock reaches ``time_s`` (whole physics steps), then place the bodies."""
 
-        if self.camera_model is not None:
-            self._require_calibrated_size(width, height)
-            if self._pose_renderer is None:
-                from generic_rgbd_camera.render import PoseRenderer
-
-                self._pose_renderer = PoseRenderer(self.model_path, self.camera_model)
-            self._size = (width, height)
-            return
-        max_width = int(self.model.vis.global_.offwidth)
-        max_height = int(self.model.vis.global_.offheight)
-        if width > max_width or height > max_height:
-            raise ValueError(
-                f"scene offscreen buffer is {max_width}x{max_height}; "
-                f"cannot render {width}x{height}"
-            )
-        if self._size == (width, height):
-            return
-        self.close()
-        self._write_reported_k_onto_fovy_camera(width, height)
-        self._rgb_renderer = self._mujoco.Renderer(self.model, height=height, width=width)
-        quality = self.model.vis.quality
-        colour_offsamples = quality.offsamples
-        quality.offsamples = TRUTH_OFFSAMPLES
-        try:
-            self._depth_renderer = self._mujoco.Renderer(self.model, height=height, width=width)
-        finally:
-            # WHY restore: the model is shared by every renderer built after this one.
-            quality.offsamples = colour_offsamples
-        self._depth_renderer.enable_depth_rendering()
-        self._size = (width, height)
-
-    def render(self, sim_time_s: float) -> tuple[np.ndarray, np.ndarray]:
-        """Advance the scene's own physics to ``sim_time_s`` and render (rgb_u8, depth_m)."""
-
-        self._require_prepared()
-        while self.data.time < sim_time_s:
-            self._mujoco.mj_step(self.model, self.data)
-        return self._draw(self.data, time_s=float(self.data.time))
-
-    def render_snapshot(self, snapshot: WorldSnapshot) -> tuple[np.ndarray, np.ndarray]:
-        """Render the world as ``snapshot`` holds it; never steps, never touches ``self.data``."""
-
-        self._require_prepared()
-        if snapshot.qpos.shape != (self.model.nq,):
-            raise ValueError(
-                f"snapshot qpos has shape {snapshot.qpos.shape}; the scene's model has "
-                f"nq={self.model.nq}"
-            )
-        # A private MjData, so the scene's own physics is exactly where the paced path left it.
-        if self._snapshot_data is None:
-            # WHY boot state and not the live data's: mocap bodies and actuator state are not in
-            # qpos, so a fresh MjData would show them at the MJCF defaults, not where the keyframe
-            # puts them.  Copying the LIVE mocap instead would make a frame depend on how far the
-            # paced path has run; a snapshot's frame is a function of (snapshot, boot state).
-            self._snapshot_data = self._mujoco.MjData(self.model)
-            self._reset_to_boot(self._snapshot_data)
-        self._snapshot_data.qpos[:] = snapshot.qpos
-        return self._draw(self._snapshot_data, time_s=snapshot.time_s)
-
-    def intrinsics(self, width: int, height: int) -> Intrinsics:
-        """The K this scene renders, in OpenCV pixel convention."""
-
-        if self.camera_model is not None:
-            self._require_calibrated_size(width, height)
-            model = self.camera_model
-            # model="none": MuJoCo draws an ideal pinhole whatever lens the calibration describes.
-            return Intrinsics(
-                width=width, height=height, fx=model.fx, fy=model.fy, ppx=model.cx, ppy=model.cy
-            )
-        camera_id = self._mujoco.mj_name2id(
-            self.model, self._mujoco.mjtObj.mjOBJ_CAMERA, self.camera
-        )
-        fovy_rad = math.radians(float(self.model.cam_fovy[camera_id]))
-        fy = (height / 2.0) / math.tan(fovy_rad / 2.0)
-        # WHY (N-1)/2 and not N/2: pixel centres sit at integers (OpenCV), so the middle of an
-        # N-pixel image is (N-1)/2; N/2 is half a pixel off per axis and misplaced every back-projection.
-        return Intrinsics(
-            width=width,
-            height=height,
-            fx=fy,
-            fy=fy,
-            ppx=(width - 1) / 2.0,
-            ppy=(height - 1) / 2.0,
-        )
+        while self.world.time_s < time_s:
+            self.world.step()
+        place_bodies(self.world, self.world.data)
 
     def reset(self) -> None:
-        """Return the world to its boot state (the twin's hardware reset)."""
+        """The world back to its boot state (the camera's hardware reset in a world it owns)."""
 
-        self._reset_to_boot(self.data)
-        self._mujoco.mj_forward(self.model, self.data)
+        reset_to_keyframe(self.world, self.world.data, self.keyframe)
+        mujoco.mj_forward(self.world.model, self.world.data)
 
-    def _reset_to_boot(self, data) -> None:
-        self._mujoco.mj_resetData(self.model, data)
-        if self.keyframe is not None:
-            key_id = self._mujoco.mj_name2id(
-                self.model, self._mujoco.mjtObj.mjOBJ_KEY, self.keyframe
-            )
-            if key_id >= 0:
-                self._mujoco.mj_resetDataKeyframe(self.model, data, key_id)
+    # ---- someone else's clock
+    def at(self, snapshot: WorldSnapshot) -> MountedMujocoScene:
+        """The world as ``snapshot`` holds it, on a private copy: never steps, never touches ``self.world.data``.
 
-    def _write_reported_k_onto_fovy_camera(self, width: int, height: int) -> None:
-        """Give the fovy camera the compiled focal-pixel intrinsics of the K ``intrinsics`` reports.
-
-        WHY: a fovy camera frustum and PoseRenderer's focal-pixel frustum for the same reported K
-        differ by ~1e-7 relative (fovy 42 vs 42.0000012 deg), enough to pick different winners
-        where two geoms interpenetrate: 4e-5 m of depth disagreement at some carousel poses.  The
-        fields are compiled by ``generic_rgbd_camera.mujoco_camera.configure`` (the one place the
-        conversion lives) so the float32 values are PoseRenderer's own, not a re-derivation.
+        WHY boot state and not the live data's: mocap bodies and actuator state are not in qpos, so a fresh copy would
+        show them at the MJCF defaults, not where the keyframe puts them. Copying the LIVE mocap instead would make a
+        frame depend on how far the paced path has run; a snapshot's frame is a function of (snapshot, boot state).
         """
 
-        from generic_rgbd_camera.model import CameraModel
-        from generic_rgbd_camera.mujoco_camera import configure
+        model = self.world.model
+        if snapshot.qpos.shape != (model.nq,):
+            raise ValueError(f"snapshot qpos has shape {snapshot.qpos.shape}; the scene's model has nq={model.nq}")
+        if self._snapshot_world is None:
+            self._snapshot_world = MujocoWorld(model)
+        private = self._snapshot_world
+        reset_to_keyframe(private, private.data, self.keyframe)
+        private.data.qpos[:] = snapshot.qpos
+        place_bodies(private, private.data)
+        return MountedMujocoScene(private, self.camera_name, camera_pose=self.mount, max_depth_m=self.max_depth_m)
 
-        camera_id = self._mujoco.mj_name2id(
-            self.model, self._mujoco.mjtObj.mjOBJ_CAMERA, self.camera
-        )
-        if camera_id < 0:
-            return  # no such camera: Renderer.update_scene names it when the first frame is drawn
-        reported = self.intrinsics(width, height)
-        spec = self._mujoco.MjSpec()
-        configure(
-            spec.worldbody.add_camera(name="reported_k"),
-            CameraModel(
-                width=width,
-                height=height,
-                fx=reported.fx,
-                fy=reported.fy,
-                cx=reported.ppx,
-                cy=reported.ppy,
-            ),
-            np.eye(4),
-        )
-        compiled = spec.compile()
-        self.model.cam_resolution[camera_id] = compiled.cam_resolution[0]
-        self.model.cam_sensorsize[camera_id] = compiled.cam_sensorsize[0]
-        self.model.cam_intrinsic[camera_id] = compiled.cam_intrinsic[0]
+    # ---- the MJCF camera's lens
+    def default_camera(self, width: int, height: int, **others) -> PinholeCameraModel:
+        """The pinhole the MJCF camera's vertical ``fovy`` implies at ``width`` x ``height``.
+
+        WHY (W-1)/2 and not W/2: pixel centres sit at integers (OpenCV), so the middle of an N-pixel image is (N-1)/2;
+        N/2 is half a pixel off per axis and misplaces every back-projection.
+        """
+
+        if self.camera_id < 0:
+            raise ValueError(f"no MJCF camera {self.camera_name!r} to take a fovy from: pass the twin a model=")
+        fovy_rad = math.radians(float(self.world.model.cam_fovy[self.camera_id]))
+        focal_px = (height / 2.0) / math.tan(fovy_rad / 2.0)
+        return PinholeCameraModel(width=int(width), height=int(height), fx=focal_px, fy=focal_px,
+                                  cx=(width - 1) / 2.0, cy=(height - 1) / 2.0, **others)
 
     def close(self) -> None:
-        for renderer in (self._rgb_renderer, self._depth_renderer, self._pose_renderer):
-            if renderer is not None:
-                renderer.close()
-        self._rgb_renderer = None
-        self._depth_renderer = None
-        self._pose_renderer = None
-        self._size = None
+        """Nothing to release (no GL context); kept so callers written for the renderer keep working."""
 
-    # -- drawing -----------------------------------------------------------
 
-    def _require_prepared(self) -> None:
-        if self._size is None:
-            raise RuntimeError("call prepare(width, height) before render()")
+def optical_pose(transform: np.ndarray) -> Pose:
+    """A 4x4 ``T_world_optical`` (x right, y down, z forward) as a robot_msgs ``Pose`` (a calibrated mount)."""
 
-    def _require_calibrated_size(self, width: int, height: int) -> None:
-        model = self.camera_model
-        if (width, height) != (model.width, model.height):
-            raise ValueError(
-                f"the CameraModel is calibrated for {model.width}x{model.height}; the ColorConfig "
-                f"asks for {width}x{height}.  Set ColorConfig(width={model.width}, "
-                f"height={model.height}) to match the model, or build the scene with a "
-                f"CameraModel.scaled_to({width}, {height}, ...) readout of it"
-            )
+    return Pose.from_matrix(np.asarray(transform, dtype=float))
 
-    def _draw(self, data, *, time_s: float) -> tuple[np.ndarray, np.ndarray]:
-        """Draw ``data``'s current joint state from the camera."""
 
-        if self.camera_model is not None:
-            return self._draw_with_pose_renderer(data, time_s)
-        # WHY kinematics + camlight and not just update_scene: mj_step places bodies from the state
-        # BEFORE it integrates, so a render straight after a step shows the previous physics step;
-        # and only mj_camlight places cameras and lights.  Neither call moves the integration state.
-        self._mujoco.mj_kinematics(self.model, data)
-        self._mujoco.mj_camlight(self.model, data)
-        self._rgb_renderer.update_scene(data, camera=self.camera)
-        rgb = np.asarray(self._rgb_renderer.render(), dtype=np.uint8)
-        self._depth_renderer.update_scene(data, camera=self.camera)
-        depth = np.asarray(self._depth_renderer.render(), dtype=np.float32)
-        return rgb, depth
-
-    def _draw_with_pose_renderer(self, data, time_s: float) -> tuple[np.ndarray, np.ndarray]:
-        # WHY mocap copied in: PoseRenderer poses from qpos alone and owns its own MjData, whose
-        # mocap bodies would otherwise sit at the MJCF defaults whatever the keyframe says.
-        self._pose_renderer.data.mocap_pos[:] = data.mocap_pos
-        self._pose_renderer.data.mocap_quat[:] = data.mocap_quat
-        frame = self._pose_renderer.render(qpos=data.qpos, time_s=time_s, channels=("rgb", "depth"))
-        return frame.rgb, frame.depth_m
+__all__ = ["DEFAULT_CAMERA", "DEFAULT_KEYFRAME", "DEFAULT_SCENE_PATH", "MountedMujocoScene", "OwnedMujocoScene",
+           "illumination_of", "optical_pose", "place_bodies", "reset_to_keyframe"]

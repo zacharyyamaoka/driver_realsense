@@ -1,4 +1,4 @@
-"""The firmware twin's pure core: data in, data out, no plant, no clock (Zach, 2026-12-10: "we want to follow like
+"""The firmware twin's pure core: data in, data out, no scene, no clock (Zach, 2026-12-10: "we want to follow like
 functional programming so really the contract than is just like the data types that the driver needs to accept and
 produce?").
 
@@ -18,28 +18,27 @@ from driver_realsense import (
     OptionOutOfRangeError,
     RealSenseDigitalTwin,
     RealsenseConfig,
-    SceneSource,
+    Scene,
     open_camera,
 )
 from driver_realsense import firmware_twin as fw
-from driver_realsense.plant import Plant
-from driver_realsense.records import Intrinsics
 
 MANUAL = RealsenseConfig().manual()
 
 
-class FlatPlant:
-    def prepare(self, width, height):
-        self.shape = (height, width)
+class FlatScene:
+    """A robot_models Scene: uniform grey (128 in sRGB, read at the D435's default exposure) on a plane 1.0 m away."""
 
-    def render(self, sim_time_s):
-        return np.full((*self.shape, 3), 128, np.uint8), np.ones(self.shape, np.float32)
+    def look(self, camera, camera_pose=None):
+        from robot_models.sensors.camera_model import SceneView
 
-    def intrinsics(self, width, height):
-        return Intrinsics(width, height, 600.0, 600.0, width / 2, height / 2)
+        shape = (camera.height, camera.width)
+        return SceneView(radiance=np.full((*shape, 3), (128 / 255) ** 2.2), depth_m=np.full(shape, 1.0))
 
-    def reset(self):
-        pass
+    def default_camera(self, width, height, **others):
+        from robot_models.sensors.camera_model import PinholeCameraModel
+
+        return PinholeCameraModel(width, height, 600.0, 600.0, width / 2, height / 2, **others)
 
 
 def started(model="D435", config=MANUAL):
@@ -51,15 +50,15 @@ def started(model="D435", config=MANUAL):
 # ---- names: firmware twin, old names still importable ------------------------------------------------------------
 def test_the_firmware_twin_is_the_class_the_old_name_points_at():
     assert RealSenseDigitalTwin is FirmwareTwin
-    assert SceneSource is Plant
     from driver_realsense import twin
 
+    assert twin.Scene is Scene  # the physics plug is robot_models' Scene (was this driver's Plant)
     assert twin.RealSenseDigitalTwin is FirmwareTwin and twin.quantize_config is fw.quantize_config
 
 
 @pytest.mark.parametrize("backend", ["firmware_twin", "twin"])
 def test_open_camera_takes_firmware_twin_and_keeps_twin_as_an_alias(backend):
-    camera = open_camera(backend, scene=FlatPlant(), model="D405")
+    camera = open_camera(backend, scene=FlatScene(), model="D405")
     assert isinstance(camera, FirmwareTwin) and camera.model == "D405"
 
 
@@ -179,21 +178,21 @@ def test_manual_exposure_bypasses_the_loop():
 
 # ---- the class is a thin shell over step ---------------------------------------------------------------------------
 def test_the_class_state_is_what_step_returns():
-    camera = FirmwareTwin(FlatPlant())
+    camera = FirmwareTwin(FlatScene())
     camera.start(MANUAL)
     expected, _ = fw.step(fw.step(fw.initial_state("D435"), fw.Start(MANUAL))[0], fw.ConfSet("color.gain", 40))
     camera.conf_set("color.gain", 40)
     assert camera.state.options == expected.options and camera.state.config == expected.config
 
 
-# ---- the plant is a plug; physics is robot_models' ----------------------------------------------------------------
-def test_robot_models_ideal_camera_is_a_plant_the_firmware_twin_develops():
+# ---- the model and the scene are plugs; physics is robot_models' --------------------------------------------------
+def test_robot_models_ideal_scene_is_a_scene_the_firmware_twin_develops():
     pytest.importorskip("robot_models")
-    from driver_realsense import IdealCameraPlant
+    from driver_realsense import IdealScene
 
-    plant = IdealCameraPlant(depth_m=0.7)
-    assert isinstance(plant, Plant)
-    camera = FirmwareTwin(plant)
+    scene = IdealScene(depth_m=0.7)
+    assert isinstance(scene, Scene)
+    camera = FirmwareTwin(scene)
     camera.start(MANUAL.with_color(width=64, height=48).with_depth(width=64, height=48))
     frame = camera.capture()
     assert frame.rgb.shape == (48, 64, 3)
@@ -202,12 +201,23 @@ def test_robot_models_ideal_camera_is_a_plant_the_firmware_twin_develops():
     assert camera.description.color_intrinsics.width == 64
 
 
-def test_the_mujoco_scene_is_marked_as_moving_to_robot_models():
+def test_the_mujoco_scene_is_robot_models_mujoco_scene():
+    # WHY this replaced "is marked as moving to robot_models": it moved (PEP 0008); what stays is a subclass that only
+    # owns a world's clock, its boot keyframe and a calibrated mount, and it draws nothing itself (no GL renderer).
+    from robot_models.mujoco_world import MujocoScene, MujocoWorld
+
     from driver_realsense import mujoco_scene
 
-    assert mujoco_scene.MOVES_TO == "robot_models" and "MOVES TO robot_models" in mujoco_scene.__doc__
+    assert issubclass(mujoco_scene.OwnedMujocoScene, MujocoScene)
+    scene = mujoco_scene.OwnedMujocoScene()
+    assert isinstance(scene.world, MujocoWorld) and isinstance(scene, Scene)
+    assert "Renderer" not in inspect_source(mujoco_scene)
     # and the firmware twin itself never imports it at module level
+    top = [line for line in inspect_source(fw).splitlines() if line.startswith(("import ", "from "))]
+    assert not any("mujoco" in line for line in top)
+
+
+def inspect_source(module) -> str:
     import inspect
 
-    top = [line for line in inspect.getsource(fw).splitlines() if line.startswith(("import ", "from "))]
-    assert not any("mujoco" in line for line in top)
+    return inspect.getsource(module)

@@ -1,5 +1,10 @@
 <mujoco model="rgbd_sort_cell">
   <compiler angle="degree" autolimits="true"/>
+  <!-- How brightly the cell is lit, for a ray-cast scene that reads albedo at full light (driver_realsense
+       mujoco_scene.illumination_of). WHY 0.2 (2026-12-10): it puts the default twin's mean luma at a manual exposure
+       of 250 near the 0.32 the old OpenGL render under the lights below gave (0.35), so the contract tests keep their
+       exposure range (manual 333 -> 700 still brightens without clipping). -->
+  <custom><numeric name="illumination" data="0.2"/></custom>
   <option timestep="0.002" gravity="0 0 -9.81"/>
   <visual>
     <global offwidth="1280" offheight="720"/>

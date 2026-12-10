@@ -19,23 +19,23 @@ from driver_realsense import cli
 from driver_realsense.dora_node import Service, camera_from_env
 from driver_realsense.gateway import Gateway
 from driver_realsense.protocol import Command
-from driver_realsense.records import Intrinsics
 
 MANUAL = RealsenseConfig().manual()
 
 
 class FlatScene:
-    def prepare(self, width, height):
-        self.shape = (height, width)
+    """A robot_models Scene: uniform grey (128 in sRGB, read at the D435's default exposure) on a plane 1.25 m away."""
 
-    def render(self, sim_time_s):
-        return np.full((*self.shape, 3), 128, np.uint8), np.full(self.shape, 1.25, np.float32)
+    def look(self, camera, camera_pose=None):
+        from robot_models.sensors.camera_model import SceneView
 
-    def intrinsics(self, width, height):
-        return Intrinsics(width, height, 600.0, 600.0, width / 2, height / 2)
+        shape = (camera.height, camera.width)
+        return SceneView(radiance=np.full((*shape, 3), (128 / 255) ** 2.2), depth_m=np.full(shape, 1.25))
 
-    def reset(self):
-        pass
+    def default_camera(self, width, height, **others):
+        from robot_models.sensors.camera_model import PinholeCameraModel
+
+        return PinholeCameraModel(width, height, 600.0, 600.0, width / 2, height / 2, **others)
 
 
 def service(tmp_path=None, model="D435"):

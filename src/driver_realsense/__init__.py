@@ -4,7 +4,10 @@ Lifted from bam_ws ``intel_rgbd`` (docs/provenance.md). One RGBD sensor contract
 
 ``RealSenseCamera`` drives a physical Intel RealSense D4xx through
 pyrealsense2; ``FirmwareTwin`` (pass-1 name ``RealSenseDigitalTwin``) copies what runs ON the camera — its option
-table and its onboard ISP loops — over a plugged-in plant (the world; MuJoCo by default, moving to robot_models).  Both accept the same ``RgbdConfig``,
+table and its onboard ISP loops — over robot_models' physics (docs/peps/0008): ``model=`` a ``PinholeCameraModel``
+(the optics) and ``scene=`` a ``Scene`` (``IdealScene``, or a MuJoCo world; the packaged sort cell by default).
+``RealSenseCameraPart`` (``driver_realsense.part``) is robot_models' ``CAMERA_RGBD`` outside over either backend.
+Both accept the same ``RgbdConfig``,
 emit the same ``RgbdFrame``, report actual device state through
 ``read_back()``, and recover through ``hardware_reset()``.
 
@@ -53,7 +56,7 @@ from .records import (
     WorldSnapshot,
 )
 from .firmware_twin import FirmwareTwin, quantize_config
-from .plant import IdealCameraPlant, Plant, SceneSource
+from robot_models.sensors.camera_model import IdealScene, PinholeCameraModel, Scene
 from .twin import RealSenseDigitalTwin
 from .verify import measure_fps, settle
 
@@ -65,8 +68,9 @@ __all__ = [
     "messages",
     "replay",
     "FirmwareTwin",
-    "IdealCameraPlant",
-    "Plant",
+    "IdealScene",
+    "PinholeCameraModel",
+    "Scene",
     "DRIVER_METHODS",
     "OptionAmbiguousError",
     "OptionError",
@@ -95,7 +99,6 @@ __all__ = [
     "RealSenseDigitalTwin",
     "RgbdConfig",
     "RgbdFrame",
-    "SceneSource",
     "SensorNotStartedError",
     "WorldSnapshot",
     "find_device_serials",

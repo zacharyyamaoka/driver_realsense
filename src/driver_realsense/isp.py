@@ -145,21 +145,44 @@ def color_pipeline(
     white_balance_k: float | None = None,
     rng: np.random.Generator | None = None,
 ) -> np.ndarray:
-    """Apply the modeled RGB ISP; returns HxWx3 uint8.
+    """Apply the modeled sensor + RGB ISP to scene radiance at the reference point; returns HxWx3 uint8.
 
     ``exposure``/``white_balance_k`` override the config values so the
     auto-exposure and auto-white-balance loops can feed their converged
     values through the same pure pipeline.
+
+    The firmware twin does not call this: its sensor stage is robot_models' camera model
+    (``PinholeCameraModel.render``, physics), and it develops the result with :func:`develop_color`
+    (the firmware). This composition stays the ISP's own reference, as one pure function.
     """
 
     exposure = controls.exposure if exposure is None else exposure
-    white_balance_k = controls.white_balance_k if white_balance_k is None else white_balance_k
-
     linear = scene_linear_rgb.astype(np.float32, copy=True)
 
     # Sensor: integration time and analog gain scale linear radiance.
     gain_factor = controls.gain / COLOR_REFERENCE_GAIN
     linear *= (exposure / COLOR_REFERENCE_EXPOSURE) * gain_factor
+    return develop_color(linear, controls, white_balance_k=white_balance_k, rng=rng)
+
+
+def develop_color(
+    sensor_linear_rgb: np.ndarray,
+    controls: ColorConfig,
+    *,
+    white_balance_k: float | None = None,
+    rng: np.random.Generator | None = None,
+) -> np.ndarray:
+    """The ISP after the sensor: white balance, read/shot noise, gamma, proc-amp, hue/saturation, sharpness, 8 bit.
+
+    ``sensor_linear_rgb`` is what the sensor integrated (linear, exposure and analog gain already in it), as
+    robot_models' camera model renders it. WHY the split (Zach, 2026-12-10: "a twin copies software, a model
+    approximates physics"): integration time x radiance is physics (robot_models); everything here is the camera's
+    own processing, so it stays in the firmware twin.
+    """
+
+    white_balance_k = controls.white_balance_k if white_balance_k is None else white_balance_k
+    linear = np.asarray(sensor_linear_rgb, dtype=np.float32).copy()
+    gain_factor = controls.gain / COLOR_REFERENCE_GAIN
 
     # ISP white balance (von Kries gains for the configured illuminant).
     linear *= white_balance_gains(white_balance_k).astype(np.float32)

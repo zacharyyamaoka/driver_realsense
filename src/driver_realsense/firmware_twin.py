@@ -7,11 +7,14 @@ camera's onboard behaviour, not the world it looks at:
   the refusals (out of range, read-only, not on this model, ambiguous name) and the couplings (a ``laser_power`` write
   re-enables the emitter; a redundant colour ``enable_auto_exposure=0`` resets ``exposure`` to 166);
 - the **ISP's onboard loops**: auto exposure and auto white balance converge frame by frame (:func:`auto_step`), and
-  the colour/depth pipelines in :mod:`driver_realsense.isp` develop the plant's ideal pixels into a frame.
+  the colour/depth pipelines in :mod:`driver_realsense.isp` develop what the sensor integrated into a frame.
 
-The world (what the lens sees, at what depth) is the **plant**, a plug (:class:`driver_realsense.plant.Plant`). The
-driver never owns physics: the MuJoCo sort-cell scene behind the default plug moves to robot_models (see
-:mod:`driver_realsense.mujoco_scene`).
+Physics is robot_models' (docs/peps/0008, Zach, 2026-12-10: "a twin copies software, a model approximates physics"),
+plugged in as two things: the **model** (``model=``, a ``robot_models.sensors.camera_model.PinholeCameraModel``: the
+intrinsics, the lens distortion and the sensor's exposure response) and the **scene** (``scene=``, a robot_models
+``Scene``: ``IdealScene``, the test card, or ``MujocoScene`` over a ``MujocoWorld``; the packaged sort cell is
+:class:`driver_realsense.mujoco_scene.OwnedMujocoScene`). Each frame is ``model.render(scene, settings)`` at the
+exposure and gain the firmware chose; the twin never draws.
 
 The contract is the data types (Zach, same day: "the contract than is just like the data types that the driver needs
 to accept and produce?"):
@@ -20,10 +23,10 @@ to accept and produce?"):
     state, reply = step(state, Start(RealsenseConfig().manual()))
     state, reply = step(state, ConfSet("color.gain", 500)) # Reply(fault=Fault("OptionOutOfRange", ...)), state unchanged
     state, reply = step(state, ConfSet("laser_power", 200))# Reply(value=210.0); emitter_enabled is 1 again
-    state, exposure, white_balance_k = auto_step(state, scene_linear, config.color)   # one frame of the AE/AWB loops
+    state, exposure, white_balance_k = auto_step(state, sensor_linear, config.color)  # one frame of the AE/AWB loops
 
-:class:`FirmwareTwin` is the I/O shell (the plant, the frame clock, the noise generator) over :func:`step`, and
-speaks the same API as :class:`~driver_realsense.real.RealSenseCamera`.
+:class:`FirmwareTwin` is the I/O shell (the model, the scene, the frame clock, the noise generator) over :func:`step`,
+and speaks the same API as :class:`~driver_realsense.real.RealSenseCamera`.
 
 Behavioural contract shared with the real camera:
 
@@ -46,12 +49,16 @@ Behavioural contract shared with the real camera:
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
+from typing import Any
 
 import numpy as np
+from robot_models.sensors.camera_model import PinholeCameraModel, Scene
+from robot_msgs.sensor import CameraSettings
 
 from . import isp
 from .options import (
@@ -66,12 +73,12 @@ from .options import (
     model_options,
     write_option,
 )
-from .plant import Plant
 from .records import (
     LASER_POWER_STEP,
     WHITE_BALANCE_STEP_K,
     CameraDescription,
     ColorConfig,
+    Intrinsics,
     RgbdConfig,
     RgbdFrame,
     SensorNotStartedError,
@@ -81,6 +88,11 @@ from .records import (
 TWIN_HARDWARE_RESET_S = 0.25
 AUTO_WHITE_BALANCE_RATE = 0.35  # fraction of the way to the grey-world estimate per frame (bam_ws intel_rgbd twin.py)
 AUTO_WHITE_BALANCE_RANGE_K = (2800.0, 6500.0)
+# The D435 colour sensor's exposure response for robot_models' camera model: radiance 1 reads full scale at the ISP's
+# reference exposure (166 units x 100 us), so a scene's linear radiance is what the D435 reads at its defaults.
+D435_EXPOSURE_RESPONSE = 1.0 / (isp.COLOR_REFERENCE_EXPOSURE * isp.COLOR_EXPOSURE_UNIT_S)
+# WHY -400 dB for gain 0: the camera model takes dB and a gain of 0 units is no signal at all; 1e-20 x is black.
+ZERO_GAIN_DB = -400.0
 
 # (config field, rs option name) pairs, in the order the real backend pushes them. WHY here and not imported from
 # real.py at call time: the firmware twin must import without pyrealsense2; real.py reads the same tuples from here.
@@ -356,24 +368,39 @@ def step(state: FirmwareState, command: Command) -> tuple[FirmwareState, Reply]:
     raise TypeError(f"not a firmware command: {command!r}")
 
 
-def auto_step(state: FirmwareState, scene_linear: np.ndarray, color: ColorConfig) -> tuple[FirmwareState, float, float]:
+def frame_exposure(state: FirmwareState, color: ColorConfig) -> float:
+    """The exposure (device units, ~100 us) the next frame integrates: the AE loop's, or the manual one."""
+
+    return state.auto_exposure if color.auto_exposure else color.exposure
+
+
+def sensor_settings(exposure: float, gain: float) -> CameraSettings:
+    """The firmware's exposure (device units) and analog gain (0..128, 64 = x1) as the camera model's SI settings.
+
+    WHY 64 = 0 dB: the ISP model's own assumption (``gain / COLOR_REFERENCE_GAIN`` scales linear light); the D435's
+    gain has no published dB mapping.
+    """
+
+    gain_db = 20.0 * math.log10(gain / isp.COLOR_REFERENCE_GAIN) if gain > 0 else ZERO_GAIN_DB
+    return CameraSettings(exposure_time=exposure * isp.COLOR_EXPOSURE_UNIT_S, gain=gain_db)
+
+
+def auto_step(state: FirmwareState, sensor_linear: np.ndarray, color: ColorConfig) -> tuple[FirmwareState, float, float]:
     """One frame of the onboard auto-exposure and auto-white-balance loops.
 
-    Returns ``(state with the loops advanced, the exposure this frame used, the white balance this frame used)``.
-    Manual exposure / white balance bypass their loop.
+    ``sensor_linear`` is what the sensor integrated this frame (linear, at :func:`frame_exposure` and the colour
+    gain): the loops meter the frame they got, as the device's do. Returns ``(state with the loops advanced, the
+    exposure this frame used, the white balance this frame used)``. Manual exposure / white balance bypass their loop.
     """
 
     after = state
+    exposure = frame_exposure(state, color)
     if color.auto_exposure:
-        exposure = state.auto_exposure
-        gain_factor = color.gain / isp.COLOR_REFERENCE_GAIN
-        measured = isp.mean_linear_luma(scene_linear) * (exposure / isp.COLOR_REFERENCE_EXPOSURE) * gain_factor
+        measured = isp.mean_linear_luma(sensor_linear)
         after = replace(after, auto_exposure=isp.auto_exposure_step(exposure, measured, color.fps))
-    else:
-        exposure = color.exposure
 
     if color.auto_white_balance:
-        estimate = isp.estimate_white_balance_k(scene_linear)
+        estimate = isp.estimate_white_balance_k(sensor_linear)
         held = state.auto_white_balance_k + AUTO_WHITE_BALANCE_RATE * (estimate - state.auto_white_balance_k)
         after = replace(after, auto_white_balance_k=held)
         white_balance_k = float(np.clip(held, *AUTO_WHITE_BALANCE_RANGE_K))
@@ -399,37 +426,86 @@ def read_back(state: FirmwareState) -> RgbdConfig:
 
 
 # ---- the I/O shell ---------------------------------------------------------------------------------------------------
-class FirmwareTwin:
-    """A RealSense firmware twin over a :class:`~driver_realsense.plant.Plant`; defaults to the MuJoCo sort cell.
+def intrinsics_of(optics: PinholeCameraModel) -> Intrinsics:
+    """A robot_models pinhole as this driver's ``Intrinsics`` (pyrealsense2's spelling: plumb_bob = brown_conrady)."""
 
-    Thin: every decision is :func:`step` / :func:`auto_step`; this class owns only the plant, the frame clock and the
-    noise generator. ``state`` is the current :class:`FirmwareState`.
+    distorted = any(optics.distortion)
+    return Intrinsics(optics.width, optics.height, optics.fx, optics.fy, optics.cx, optics.cy,
+                      model="brown_conrady" if distorted else "none", coeffs=tuple(optics.distortion))
+
+
+class FirmwareTwin:
+    """A RealSense firmware twin over robot_models' physics: ``model=`` (the optics) and ``scene=`` (the world).
+
+    - ``scene``: a robot_models ``Scene`` (``look(camera, camera_pose)``); default the packaged MuJoCo sort cell
+      (:class:`~driver_realsense.mujoco_scene.OwnedMujocoScene`, needs the ``sim`` extra). A scene may also offer
+      ``advance_to(t)`` (a world the camera owns steps on the frame clock), ``at(snapshot)`` (``capture_snapshot``),
+      ``reset()`` (a hardware reset) and ``default_camera(width, height)`` (its own lens).
+    - ``model``: a robot_models ``PinholeCameraModel`` at the colour stream's size; default the scene's own lens, else
+      the ideal pinhole, with the D435's exposure response (:data:`D435_EXPOSURE_RESPONSE`).
+    - ``product``: the product word whose option table the firmware runs (``"D435"``, ``"D405"``...). Stored as
+      ``.model`` too, the name every backend's ``model`` has (the real camera reports its product there).
+
+    Thin: every decision is :func:`step` / :func:`auto_step`, sent through :meth:`send`; this class owns only the
+    model, the scene, the frame clock and the noise generator. ``state`` is the current :class:`FirmwareState`.
     """
 
-    def __init__(self, scene: Plant | None = None, *, serial: str = "TWIN-044322072026", seed: int = 0,
-                 model: str = "D435"):
+    def __init__(self, scene: Scene | None = None, *, model: PinholeCameraModel | str | None = None,
+                 product: str | None = None, serial: str = "TWIN-044322072026", seed: int = 0):
+        if isinstance(model, str):
+            # WHY: pass-1 callers (open_camera(model="D405"), FirmwareTwin(model="D435")) named the product model=;
+            # since PEP 0008 model= is the optics. A word is still taken as the product.
+            if product is not None and product != model:
+                raise ValueError(f"model={model!r} is a product word and product={product!r} another: name one")
+            product, model = model, None
         if scene is None:
-            # WHY imported here: the MuJoCo plant is the default plug, not part of the firmware (moves to
-            # robot_models; see mujoco_scene.py).
-            from .mujoco_scene import MuJoCoRgbdScene
+            # WHY imported here: the MuJoCo sort cell is the default scene, not part of the firmware, and needs the
+            # sim extra (robot_models[mujoco]).
+            from .mujoco_scene import OwnedMujocoScene
 
-            scene = MuJoCoRgbdScene()
+            scene = OwnedMujocoScene()
+        if not callable(getattr(scene, "look", None)):
+            raise TypeError(f"scene must be a robot_models Scene (look(camera, camera_pose)); got {type(scene).__name__}")
         self.scene = scene
+        self.camera_model: PinholeCameraModel | None = model
         self.serial = serial
-        # WHY a model word: the option table (ranges, which options exist, couplings) differs per model; the image
-        # model (isp.py) is the D435's for every model (see README "Models covered").
-        model_options(model)  # refuse a model with no table, before anything else
-        self.model = canonical_model(model)
+        # WHY a product word: the option table (ranges, which options exist, couplings) differs per product; the image
+        # model (isp.py) is the D435's for every product (see README "Models covered").
+        product = product or "D435"
+        model_options(product)  # refuse a product with no table, before anything else
+        self.model = canonical_model(product)
         self.state = initial_state(self.model)
         self._rng = np.random.default_rng(seed)
         self._sim_time_s = 0.0
         self._next_due_s: float | None = None
 
     @property
-    def plant(self) -> Plant:
-        return self.scene
+    def product(self) -> str:
+        return self.model
 
-    def _do(self, command: Command) -> Reply:
+    def optics(self, width: int, height: int) -> PinholeCameraModel:
+        """The pinhole a ``width`` x ``height`` colour stream is drawn through.
+
+        A ``model=`` given at construction must be that size: the twin never rescales a calibration behind the
+        caller's back, it refuses and names what to set.
+        """
+
+        if self.camera_model is not None:
+            given = self.camera_model
+            if (given.width, given.height) != (width, height):
+                raise ValueError(
+                    f"the camera model is calibrated for {given.width}x{given.height}; the ColorConfig asks for "
+                    f"{width}x{height}. Set ColorConfig(width={given.width}, height={given.height}) to match the "
+                    f"model, or pass a model at {width}x{height}")
+            return given
+        own_lens = getattr(self.scene, "default_camera", None)
+        if callable(own_lens):
+            return own_lens(width, height, exposure_response=D435_EXPOSURE_RESPONSE)
+        return PinholeCameraModel.ideal(width, height, exposure_response=D435_EXPOSURE_RESPONSE)
+
+    def send(self, command: Command) -> Reply:
+        """One command through the firmware (:func:`step`); a refusal raises the exception the API always raised."""
+
         self.state, reply = step(self.state, command)
         if reply.fault is not None:
             reply.fault.raise_()
@@ -439,19 +515,21 @@ class FirmwareTwin:
 
     def start(self, config: RgbdConfig | None = None) -> None:
         config = quantize_config(config if config is not None else RgbdConfig())
-        self.scene.prepare(config.color.width, config.color.height)
-        self._do(Start(config))
+        self.optics(config.color.width, config.color.height)  # refuse a size the model cannot draw, before starting
+        self.send(Start(config))
         self._sim_time_s = 0.0
         self._next_due_s = None
 
     def stop(self) -> None:
-        self._do(Stop())
+        self.send(Stop())
 
     def hardware_reset(self) -> None:
-        """Power-cycle equivalent: stream dies, every option reverts."""
+        """Power-cycle equivalent: stream dies, every option reverts; a world the camera owns goes back to boot."""
 
-        self._do(HardwareReset())
-        self.scene.reset()
+        self.send(HardwareReset())
+        reset = getattr(self.scene, "reset", None)
+        if callable(reset):
+            reset()
         self._sim_time_s = 0.0
         time.sleep(TWIN_HARDWARE_RESET_S)
 
@@ -472,37 +550,40 @@ class FirmwareTwin:
         self._next_due_s = frame_time_s + interval_s
         self._sim_time_s += interval_s
 
-        rgb_ideal, depth_ideal = self.scene.render(self._sim_time_s)
-        return self._develop(config, rgb_ideal, depth_ideal, timestamp_s=frame_time_s)
+        advance_to = getattr(self.scene, "advance_to", None)
+        if callable(advance_to):
+            advance_to(self._sim_time_s)  # a world the camera owns runs on the frame clock; a shared one is not stepped
+        return self._develop(config, self.scene, timestamp_s=frame_time_s)
 
     def capture_snapshot(self, snapshot: WorldSnapshot) -> RgbdFrame:
         """One exposure of the world as ``snapshot`` holds it, stamped ``snapshot.time_s``.
 
         WHY this exists beside ``capture()``: ``capture()`` sleeps to hold its own frame rate and advances its own
-        simulated clock, so its timestamps follow the twin's cadence and (with a plant that steps physics) its
-        exposures move the world. A camera on a shared clock is scheduled by the caller, who owns the physics and the
-        time base; this renders the world at the time it is told and touches neither. The ISP (AE/AWB state, noise)
-        runs as in ``capture()``.
+        simulated clock, so its timestamps follow the twin's cadence and (with a scene the camera owns) its exposures
+        move the world. A camera on a shared clock is scheduled by the caller, who owns the physics and the time base;
+        this draws the world at the time it is told and touches neither. The ISP (AE/AWB state, noise) runs as in
+        ``capture()``.
         """
 
         config = self._require_started()
-        render_snapshot = getattr(self.scene, "render_snapshot", None)
-        if render_snapshot is None:
-            raise TypeError(f"{type(self.scene).__name__} cannot draw a WorldSnapshot (it has no render_snapshot)")
-        rgb_ideal, depth_ideal = render_snapshot(snapshot)
-        return self._develop(config, rgb_ideal, depth_ideal, timestamp_s=snapshot.time_s)
+        at = getattr(self.scene, "at", None)
+        if not callable(at):
+            raise TypeError(f"{type(self.scene).__name__} cannot draw a WorldSnapshot (it has no at(snapshot))")
+        return self._develop(config, at(snapshot), timestamp_s=snapshot.time_s)
 
-    def _develop(self, config: RgbdConfig, rgb_ideal: np.ndarray, depth_ideal: np.ndarray, *,
-                 timestamp_s: float) -> RgbdFrame:
-        """Ideal plant pixels through the modeled ISP: the one place a frame is made."""
+    def _develop(self, config: RgbdConfig, scene: Any, *, timestamp_s: float) -> RgbdFrame:
+        """One frame: robot_models' camera model images the scene at the firmware's exposure and gain (physics), then
+        the modeled ISP develops it (firmware). The one place a frame is made."""
 
         color = config.color
-        scene_linear = isp.decode_srgb(rgb_ideal)
-        self.state, exposure, white_balance_k = auto_step(self.state, scene_linear, color)
-        rgb = isp.color_pipeline(scene_linear, color, exposure=exposure, white_balance_k=white_balance_k,
-                                 rng=self._rng)
-        fx = self.scene.intrinsics(color.width, color.height).fx
-        depth_m = isp.depth_pipeline(depth_ideal, config.depth, fx, rng=self._rng)
+        optics = self.optics(color.width, color.height)
+        exposure = frame_exposure(self.state, color)
+        render = optics.render(scene, sensor_settings(exposure, color.gain))
+        sensor_linear = np.asarray(render.pixels, dtype=np.float32)
+        self.state, exposure, white_balance_k = auto_step(self.state, sensor_linear, color)
+        rgb = isp.develop_color(sensor_linear, color, white_balance_k=white_balance_k, rng=self._rng)
+        depth_m = isp.depth_pipeline(np.asarray(render.depth_m, dtype=np.float32), config.depth, optics.fx,
+                                     rng=self._rng)
         self.state = replace(self.state, frame_number=self.state.frame_number + 1)
         return RgbdFrame(rgb=rgb, depth_m=depth_m, timestamp_s=timestamp_s, frame_number=self.state.frame_number,
                          actual_exposure=exposure, actual_gain=color.gain)
@@ -525,30 +606,30 @@ class FirmwareTwin:
         if new_shape:
             self.start(config)
             return
-        self._do(Apply(config))
+        self.send(Apply(config))
         self._next_due_s = None
 
     # -- options -----------------------------------------------------------
 
     def conf_options(self) -> dict[str, OptionSpec]:
-        """Every option this model has, by ``"<sensor>.<name>"``."""
+        """Every option this product has, by ``"<sensor>.<name>"``."""
 
         return {f"{row.sensor}.{row.name}": row for row in model_options(self.model).rows}
 
     def conf_get(self, option: str) -> float:
         """The value the device holds for ``option`` (``"color.gain"``, or a bare unique name)."""
 
-        return float(self._do(ConfGet(option)).value)
+        return float(self.send(ConfGet(option)).value)
 
     def conf_set(self, option: str, value: float) -> float:
         """Write one option as the device would; returns the value now held.
 
-        Raises :class:`~driver_realsense.options.OptionError` subclasses: out of range, read-only, not on this model,
+        Raises :class:`~driver_realsense.options.OptionError` subclasses: out of range, read-only, not on this product,
         or an ambiguous bare name. A written option that a config field mirrors (``color.gain`` ->
         ``ColorConfig.gain``) updates the config too, so the image and ``read_back()`` follow the write.
         """
 
-        return float(self._do(ConfSet(option, value)).value)
+        return float(self.send(ConfSet(option, value)).value)
 
     @property
     def description(self) -> CameraDescription:
@@ -558,10 +639,18 @@ class FirmwareTwin:
             serial=self.serial,
             firmware="isp-model-0.1",
             usb_type=None,
-            color_intrinsics=self.scene.intrinsics(config.color.width, config.color.height),
+            color_intrinsics=intrinsics_of(self.optics(config.color.width, config.color.height)),
         )
 
     def _require_started(self) -> RgbdConfig:
         if not self.state.streaming or self.state.config is None:
             raise SensorNotStartedError("sensor is not streaming; call start(config)")
         return self.state.config
+
+
+__all__ = [
+    "D435_EXPOSURE_RESPONSE", "TWIN_HARDWARE_RESET_S", "Apply", "Command", "ConfGet", "ConfSet", "Fault",
+    "FirmwareState", "FirmwareTwin", "HardwareReset", "Reply", "Start",
+    "Stop", "auto_step", "frame_exposure", "initial_state", "intrinsics_of", "quantize_config", "read_back",
+    "sensor_settings", "step",
+]

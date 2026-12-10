@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from driver_realsense import RealSenseCamera, RealSenseDigitalTwin
-from driver_realsense.mujoco_scene import MuJoCoRgbdScene
+from driver_realsense.mujoco_scene import OwnedMujocoScene
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _real_gate import DEVICE_SERIALS, SKIP_REASON  # noqa: E402
@@ -17,7 +17,7 @@ _REAL = pytest.param(
 
 @pytest.fixture(scope="session")
 def shared_scene():
-    scene = MuJoCoRgbdScene()
+    scene = OwnedMujocoScene()
     yield scene
     scene.close()
 

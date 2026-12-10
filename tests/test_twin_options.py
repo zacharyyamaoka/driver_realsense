@@ -18,25 +18,23 @@ from driver_realsense import (
     unverified_rows,
 )
 from driver_realsense.options import MODELS, OptionTable, canonical_model, model_options, quantize_checked
-from driver_realsense.records import Intrinsics
 
 MANUAL = RealsenseConfig().manual()
 
 
 class FlatScene:
-    """A grey wall 1 m away: enough for the option table, no renderer."""
+    """A grey wall 1 m away: enough for the option table, no renderer (a robot_models Scene)."""
 
-    def prepare(self, width, height):
-        self.shape = (height, width)
+    def look(self, camera, camera_pose=None):
+        from robot_models.sensors.camera_model import SceneView
 
-    def render(self, sim_time_s):
-        return np.full((*self.shape, 3), 128, np.uint8), np.ones(self.shape, np.float32)
+        shape = (camera.height, camera.width)
+        return SceneView(radiance=np.full((*shape, 3), (128 / 255) ** 2.2), depth_m=np.full(shape, 1.0))
 
-    def intrinsics(self, width, height):
-        return Intrinsics(width, height, 600.0, 600.0, width / 2, height / 2)
+    def default_camera(self, width, height, **others):
+        from robot_models.sensors.camera_model import PinholeCameraModel
 
-    def reset(self):
-        pass
+        return PinholeCameraModel(width, height, 600.0, 600.0, width / 2, height / 2, **others)
 
 
 def twin(model="D435"):

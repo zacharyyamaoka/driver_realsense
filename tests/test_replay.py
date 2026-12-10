@@ -12,28 +12,28 @@ import numpy as np
 import pytest
 
 from driver_realsense import FirmwareTwin, RealsenseConfig, replay
-from driver_realsense.records import Intrinsics
 
 EVIDENCE = Path(__file__).resolve().parents[1] / "docs" / "evidence"
 REAL_SESSIONS = sorted(EVIDENCE.glob("*.jsonl"))
 
 
-class FlatPlant:
-    def prepare(self, width, height):
-        self.shape = (height, width)
+class FlatScene:
+    """A robot_models Scene: uniform grey (128 in sRGB, read at the D435's default exposure) on a plane 1.0 m away."""
 
-    def render(self, sim_time_s):
-        return np.full((*self.shape, 3), 128, np.uint8), np.ones(self.shape, np.float32)
+    def look(self, camera, camera_pose=None):
+        from robot_models.sensors.camera_model import SceneView
 
-    def intrinsics(self, width, height):
-        return Intrinsics(width, height, 600.0, 600.0, width / 2, height / 2)
+        shape = (camera.height, camera.width)
+        return SceneView(radiance=np.full((*shape, 3), (128 / 255) ** 2.2), depth_m=np.full(shape, 1.0))
 
-    def reset(self):
-        pass
+    def default_camera(self, width, height, **others):
+        from robot_models.sensors.camera_model import PinholeCameraModel
+
+        return PinholeCameraModel(width, height, 600.0, 600.0, width / 2, height / 2, **others)
 
 
 def twin(model="D435"):
-    return FirmwareTwin(FlatPlant(), model=model)
+    return FirmwareTwin(FlatScene(), model=model)
 
 
 def test_there_is_at_least_one_real_recording():
