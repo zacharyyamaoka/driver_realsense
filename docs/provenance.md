@@ -90,9 +90,15 @@ From Zach's seven decisions (coordinator brief, 2026-12-10). Nothing was lifted;
 - **ISP:** `isp.develop_color` / `depth_pipeline` run the same float32 operations in the same order, in place and in
   cache-sized row blocks; `estimate_white_balance_k` reads a once-computed gains table. Every output byte is the old
   one's (`tests/test_isp_parity.py` against `tests/_isp_reference.py`, the frozen ab057b1 module).
-- **Frame times** (640x480, load average 41-63 on 24 threads): the ISP 16-21 ms CPU (was 18-35), 10-15 ms of it the
-  noise draws it must make to keep its bytes; the whole frame with the MuJoCo scene 24-39 ms process CPU (was 36-48);
-  25-30 fps wall at 30 configured. 1280x720: the ISP 46-49 ms CPU (was 67-83). Ruler: `tests/test_twin_cpu_budget.py`.
+- **Noise drawn ahead:** the next frame's read, shot and stereo noise (~1.2 M normals + 0.3 M uniforms at 640x480,
+  the floor a byte-identical ISP cannot go below) is drawn on a worker thread while the current frame is developed
+  (`noise_ahead.py`); the same stream, so the same bytes and the same generator state after `stop()`.
+- **Frame times** (2026-12-10, 640x480 manual, scene cached, best of batches, load average 60-185 on 24 threads):
+  capture thread 7.4-9.3 ms CPU (was 25-26: the whole frame on one thread), noise worker 11-14 ms, process 19-23 ms
+  CPU; with the MuJoCo scene under `MUJOCO_GL=egl` the whole capture is 30-33 ms process CPU. 1280x720: capture
+  thread 27-30 ms, process 66-70 ms (was 71). Rulers: `tests/test_twin_cpu_budget.py` (each stage <= 20 ms, process
+  <= 33.3 ms per 640x480 frame). The wall-clock 30 fps tests swing with load: all three passed once at load 57,
+  missed at 61-160 (1.8-20 fps).
 - **Gallery:** from package_template 6973038 + ce236f3: `tools/mkdocs_hooks/gallery_cards.py` (an example with no
   figure fails the strict build), the card CSS, `mkdocs.yml` gallery settings (`FileNameSortKey`, 800x500 thumbnails,
   `00_vendor_only.py` and `capture_gallery.py` kept out: both need the device), matplotlib in the docs group. Both

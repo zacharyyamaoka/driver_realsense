@@ -29,11 +29,11 @@ tags: [decision]
 > size of the same aspect streams through its `scaled_to`; another aspect is refused), `scene=` any robot_models
 > `Scene`, default `OwnedMujocoScene` (robot_models' `MujocoScene`: OpenGL when a context exists, e.g. `MUJOCO_GL=egl`,
 > else a threaded CPU ray cast; plus the scene file's illumination). The ISP was made fast without moving a byte
-> (`tests/test_isp_parity.py` against the frozen ab057b1 ISP). Frame cost at 640x480, load average 41-63 on 24
-> threads: the ISP 16-21 ms CPU (was 18-35), of which 10-15 ms are the noise draws a byte-identical ISP must make;
-> the whole frame with the MuJoCo scene 24-39 ms process CPU (was 36-48), 25-30 fps wall at 30 configured (was 23-27,
-> 6.7 at the worst). The load-independent ruler is `tests/test_twin_cpu_budget.py`; the wall-clock 30 fps tests still
-> miss under heavy load.
+> (`tests/test_isp_parity.py` against the frozen ab057b1 ISP), and the next frame's noise is drawn on a worker while
+> this one is developed (`noise_ahead.py`, the same stream). Frame cost at 640x480, scene cached, load average 60-185
+> on 24 threads: capture thread 7.4-9.3 ms CPU (was 25-26), noise worker 11-14 ms, process 19-23 ms; the MuJoCo scene
+> adds ~14 ms under `MUJOCO_GL=egl`. The ruler is `tests/test_twin_cpu_budget.py` (each stage <= 20 ms, process
+> <= 33.3 ms); the wall-clock 30 fps tests passed at load 57 and miss at 61-160.
 
 ## Context
 

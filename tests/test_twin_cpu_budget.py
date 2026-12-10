@@ -4,18 +4,19 @@ WHY (2026-12-10): the wall-clock frame-rate tests (test_contract.py::test_config
 test_twin.py::test_frameset_rate_holds_under_long_manual_exposure) measured 6.7 fps at 30 configured on a box at load
 50-70 and could not say whether the twin was slow or the machine was busy. They stay unchanged; these say which.
 
-Why not an absolute "<= 20 ms per frame": CPU time is not load-independent either. Measured 2026-12-10 at load 37-63
-(24 hardware threads), the whole twin's best batch on a cached scene swung 26-48 ms CPU for the same code: busy sibling
-hyperthreads, shared caches and memory bandwidth inflate it. What holds still is a ratio of two costs timed in the same
-moment, so the ruler is the ISP against the floor it cannot go below:
+Two rulers. The one asked for, :func:`test_twin_cpu_per_frame_leaves_headroom_for_30fps`: per 640x480 frame, each
+stage of the twin's pipeline (the capture thread; the noise worker, noise_ahead.py) <= 20 ms CPU and the process
+<= 33.3 ms (one core's worth of a 30 fps interval). CPU time still swings with load (busy sibling hyperthreads, shared
+caches and memory bandwidth inflate it: 26-48 ms for the same code at load 37-63), so beside it stays a ratio of two
+costs timed in the same moment, the ISP against the floor it cannot go below:
 
 - the ISP keeps every output byte (tests/test_isp_parity.py), so it draws exactly the normals and uniforms it always
   drew (~1.5 M a 640x480 frame, ~12 ms CPU at that load); those draws are its floor;
 - ``ISP CPU / draws CPU`` was 1.73-2.60 before the fast ISP (ab057b1) and 1.28-1.56 after, so the budget is 1.7: the
   ISP's own processing must stay under 70 % of its unavoidable draws (3.7-7.0 ms CPU measured, the 8 ms target).
 
-The whole twin per frame (``twin_cpu_ms``: the ISP + robot_models' camera model + the AE/AWB loops, the scene cached) is
-measured and printed in every failure message, never asserted.
+The 8 ms target for the whole twin frame is below that floor (the draws alone are 12-13 ms CPU at load ~170), so no
+byte-identical twin meets it in total CPU; the capture thread does (7.4-9.3 ms) once the draws run on the worker.
 """
 
 from __future__ import annotations
@@ -117,3 +118,49 @@ def test_isp_cpu_per_frame_is_near_its_noise_draws(config):
     ratio = measured["isp_cpu_ms"] / measured["draws_cpu_ms"]
     assert ratio <= ISP_OVER_DRAWS_BUDGET, (
         f"the ISP costs {ratio:.2f}x its noise draws (budget {ISP_OVER_DRAWS_BUDGET}x): {_described(measured)}")
+
+
+# ---- the ruler asked for: CPU per frame leaves headroom for 30 fps ----------------------------------------------------
+FRAME_INTERVAL_30FPS_MS = 1e3 / 30
+STAGE_BUDGET_MS = 20.0  # each pipeline stage, per 640x480 frame: 13 ms headroom in a 33.3 ms frame interval
+
+
+def twin_stage_cpu_ms(config: RgbdConfig, *, batches: int = 12, frames: int = 4) -> dict[str, float]:
+    """Per 640x480 frame, the best of ``batches``: CPU on the capture thread (``thread_time``), CPU everywhere else in
+    the process (``process_time`` minus that: the noise worker, numpy threads), their total, and wall time.
+
+    WHY per thread: the twin is a two-stage pipeline (the next frame's noise is drawn on a worker while this frame is
+    developed), so 30 fps needs each stage to fit one frame interval, and the two together to fit one core's.
+    """
+
+    color = config.color
+    twin = FirmwareTwin(CachedScene(color.width, color.height), seed=0)
+    twin.start(config)
+    held = twin.state.config
+    for _ in range(2):  # warm: first-touch allocations, the worker thread, the first frame's noise drawn in place
+        twin._develop(held, twin.scene, timestamp_s=0.0)
+    best = dict.fromkeys(("capture_thread_ms", "other_threads_ms", "process_ms", "wall_ms"), float("inf"))
+    for _ in range(batches):
+        process, thread, wall = time.process_time(), time.thread_time(), time.perf_counter()
+        for _ in range(frames):
+            twin._develop(held, twin.scene, timestamp_s=0.0)
+        capture_thread = 1e3 * (time.thread_time() - thread) / frames
+        whole = 1e3 * (time.process_time() - process) / frames
+        for key, value in (("capture_thread_ms", capture_thread), ("other_threads_ms", whole - capture_thread),
+                           ("process_ms", whole), ("wall_ms", 1e3 * (time.perf_counter() - wall) / frames)):
+            best[key] = min(best[key], value)
+    twin.stop()
+    return best
+
+
+@pytest.mark.parametrize("config", CONFIGS, ids=["manual", "long-exposure"])
+def test_twin_cpu_per_frame_leaves_headroom_for_30fps(config):
+    measured = twin_stage_cpu_ms(config)
+    load = ", ".join(f"{value:.0f}" for value in os.getloadavg())
+    described = (f"capture thread {measured['capture_thread_ms']:.1f} ms CPU, other threads "
+                 f"{measured['other_threads_ms']:.1f} ms, process {measured['process_ms']:.1f} ms, wall "
+                 f"{measured['wall_ms']:.1f} ms per 640x480 frame; load {load}")
+    print(described)
+    assert measured["capture_thread_ms"] <= STAGE_BUDGET_MS, described
+    assert measured["other_threads_ms"] <= STAGE_BUDGET_MS, described
+    assert measured["process_ms"] <= FRAME_INTERVAL_30FPS_MS, described

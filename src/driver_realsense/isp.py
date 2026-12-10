@@ -230,6 +230,10 @@ def develop_color(
     encoded = np.empty(sensor.shape, dtype=np.float32)
     output = np.empty(sensor.shape, dtype=np.uint8)
     rows = max(1, _BLOCK_PIXELS * 3 // max(1, sensor[0].size)) if sensor.ndim > 1 else len(sensor)
+    # WHY the gains tiled along a row: numpy broadcasts a 3-vector over a last axis of 3 about 20x slower than it
+    # multiplies a contiguous row; each pixel still gets the same single float32 product, so no byte moves.
+    pixel_rows = sensor.ndim == 3 and sensor.shape[-1] == 3
+    row_gains = np.tile(gains, sensor.shape[1]) if pixel_rows else gains
     linear = np.empty((rows, *sensor.shape[1:]), dtype=np.float32)
     scratch = np.empty_like(linear)
     noise = np.empty(linear.shape, dtype=np.float64) if rng is not None else None
@@ -238,7 +242,10 @@ def develop_color(
         block, spare = linear[:count], scratch[:count]
 
         # ISP white balance (von Kries gains for the configured illuminant). Never writes the input.
-        np.multiply(sensor[top:top + count], gains, out=block)
+        if pixel_rows:
+            np.multiply(sensor[top:top + count].reshape(count, -1), row_gains, out=block.reshape(count, -1))
+        else:
+            np.multiply(sensor[top:top + count], gains, out=block)
 
         # Read noise grows with analog gain; shot-like noise grows with signal.
         if noise is not None:

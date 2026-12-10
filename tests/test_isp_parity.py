@@ -206,3 +206,33 @@ def test_the_oracle_is_the_code_this_test_froze():
 ORACLE_BODY_SHA256_16 = "694add082925f4c2"
 
 
+
+
+# ---- noise drawn ahead (off the capture thread) is the stream the ISP would have drawn in place ---------------------
+def test_noise_drawn_ahead_is_the_stream_drawn_in_place():
+    """Oracle: a plain generator from the same seed, the frozen reference ISP, frame after frame, across a stop and a
+    resolution change; and after the last stop the twin's generator stands exactly where the in-place stream ends.
+
+    WHY (2026-12-10): the twin draws the next frame's read noise on a worker thread while the current frame is
+    developed; a seeded twin must still give the bytes, and leave the generator, that drawing in place gives.
+    """
+
+    from driver_realsense.firmware_twin import sensor_settings
+
+    scene = TexturedScene()
+    twin = FirmwareTwin(scene, seed=4)
+    oracle = np.random.default_rng(4)
+    small = RgbdConfig().manual().with_color(sharpness=75.0)
+    wide = RgbdConfig().manual().with_color(width=1280, height=720, gain=100.0)
+    for config, frames in ((small, 3), (wide, 2), (small, 2)):
+        twin.start(config)
+        held = twin.state.config
+        optics = twin.optics(held.color.width, held.color.height)
+        for _ in range(frames):
+            frame = twin.capture()
+            render = optics.render(scene, sensor_settings(held.color.exposure, held.color.gain))
+            sensor_linear = np.asarray(render.pixels, dtype=np.float32)
+            _same(frame.rgb, reference.develop_color(sensor_linear, held.color, rng=oracle))
+            _same(frame.depth_m, reference.depth_pipeline(render.depth_m, held.depth, optics.fx, rng=oracle))
+        twin.stop()
+    assert twin._rng.bit_generator.state == oracle.bit_generator.state

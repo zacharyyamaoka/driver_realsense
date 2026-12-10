@@ -61,6 +61,7 @@ from robot_models.sensors.camera_model import PinholeCameraModel, Scene
 from robot_msgs.sensor import CameraSettings
 
 from . import isp
+from .noise_ahead import NoiseAhead
 from .options import (
     OptionAmbiguousError,
     OptionError,
@@ -476,6 +477,7 @@ class FirmwareTwin:
         self.model = canonical_model(product)
         self.state = initial_state(self.model)
         self._rng = np.random.default_rng(seed)
+        self._noise = NoiseAhead(self._rng)
         self._sim_time_s = 0.0
         self._next_due_s: float | None = None
 
@@ -526,11 +528,13 @@ class FirmwareTwin:
         self._next_due_s = None
 
     def stop(self) -> None:
+        self._noise.stop()
         self.send(Stop())
 
     def hardware_reset(self) -> None:
         """Power-cycle equivalent: stream dies, every option reverts; a world the camera owns goes back to boot."""
 
+        self._noise.stop()
         self.send(HardwareReset())
         reset = getattr(self.scene, "reset", None)
         if callable(reset):
@@ -586,8 +590,11 @@ class FirmwareTwin:
         render = optics.render(scene, sensor_settings(exposure, color.gain))
         sensor_linear = np.asarray(render.pixels, dtype=np.float32)
         self.state, exposure, white_balance_k = auto_step(self.state, sensor_linear, color)
-        rgb = isp.develop_color(sensor_linear, color, white_balance_k=white_balance_k, rng=self._rng)
-        depth_m = isp.depth_pipeline(render.depth_m, config.depth, optics.fx, rng=self._rng)  # casts to float32 once
+        noise = self._noise.frame_noise(color.height, color.width)  # drawn ahead, on the worker (noise_ahead.py)
+        rgb = isp.develop_color(sensor_linear, color, white_balance_k=white_balance_k, rng=noise)
+        depth_m = isp.depth_pipeline(render.depth_m, config.depth, optics.fx, rng=noise)  # casts to float32 once
+        if not noise.used_up:
+            raise RuntimeError("the ISP drew less noise than one frame holds: the drawn-ahead stream would drift")
         self.state = replace(self.state, frame_number=self.state.frame_number + 1)
         return RgbdFrame(rgb=rgb, depth_m=depth_m, timestamp_s=timestamp_s, frame_number=self.state.frame_number,
                          actual_exposure=exposure, actual_gain=color.gain)

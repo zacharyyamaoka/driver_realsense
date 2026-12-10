@@ -30,6 +30,7 @@ class Gateway:
         self.latest: dict[str, str] = {}
         self.server: socket.socket | None = None
         self.stop = threading.Event()
+        self.threads: list[threading.Thread] = []
 
     def listen(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -44,7 +45,13 @@ class Gateway:
         server.listen(16)
         server.settimeout(0.2)
         self.server = server
-        threading.Thread(target=self._accept, daemon=True).start()
+        self._spawn(self._accept, name="gateway-accept")
+
+    def _spawn(self, target, *args, name: str) -> None:
+        thread = threading.Thread(target=target, args=args, name=name, daemon=True)
+        with self.lock:
+            self.threads.append(thread)
+        thread.start()
 
     def _accept(self) -> None:
         while not self.stop.is_set():
@@ -59,7 +66,7 @@ class Gateway:
                 self._send(client, line)
             with self.lock:
                 self.clients.append(client)
-            threading.Thread(target=self._read, args=(client,), daemon=True).start()
+            self._spawn(self._read, client, name="gateway-read")
 
     def _send(self, client: socket.socket, line: str) -> bool:
         try:
@@ -112,7 +119,13 @@ class Gateway:
             except queue.Empty:
                 return out
 
-    def close(self) -> None:
+    def close(self, timeout_s: float = 2.0) -> None:
+        """Stop accepting, close the socket and wait for every gateway thread to end.
+
+        WHY wait (2026-12-10): the threads poll with 0.2-0.5 s timeouts; a close() that returned before they ended
+        left them dying later, inside whatever ran next (robot_models' no_threads conformance counted one as -1).
+        """
+
         self.stop.set()
         if self.server is not None:
             self.server.close()
@@ -120,6 +133,12 @@ class Gateway:
             self.path.unlink()
         except OSError:
             pass
+        with self.lock:
+            threads = list(self.threads)
+        deadline = time.monotonic() + timeout_s
+        for thread in threads:
+            if thread is not threading.current_thread():
+                thread.join(max(0.0, deadline - time.monotonic()))
 
 
 def main() -> int:

@@ -197,3 +197,19 @@ def test_conf_through_the_gateway(directory):
 def test_the_real_camera_class_has_the_same_driver_api():
     for name in ("start", "stop", "capture", "conf_get", "conf_set", "conf_options", "description"):
         assert hasattr(RealSenseCamera, name)
+
+
+def test_a_closed_gateway_leaves_no_thread_running(directory):
+    """WHY (2026-12-10): close() returned while the accept thread still polled (0.2 s timeout); under load it died
+    seconds later, inside robot_models' no_threads conformance check of the next test, which counted it as -1."""
+
+    def gateway_threads():
+        return [t for t in threading.enumerate() if t.name.startswith("gateway") or "(_accept)" in t.name
+                or "(_read)" in t.name]
+
+    assert not gateway_threads()
+    with Graph(directory) as graph:
+        code, _status = graph.cli("status", "--json")
+        assert code == cli.EXIT_OK
+        assert gateway_threads()
+    assert not gateway_threads()
