@@ -869,6 +869,10 @@ def match_sdk(
     return views
 
 
+# TODO(robotdx-via-like_keras): RobotDx is to talk to the device THROUGH the like_keras component (Zach's daily note,
+# 2026-12-10): on plug-in a registry maps the DeviceAddress (driver_realsense.discovery) to this driver, then launches the
+# component or attaches as a remote hardware interface. Pass 2 keeps the direct read below (rs.context camera_info, behind
+# the holder check and the rack bus lock); facts scraped from the host (sysfs, udev, permissions) stay direct either way.
 def read_sdk(
     cameras: Sequence[UsbCamera], env: Environment, *, passive: bool, now: float
 ) -> dict[str, SdkView]:

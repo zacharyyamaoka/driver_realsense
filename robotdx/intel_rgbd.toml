@@ -1,0 +1,65 @@
+# IO diagnostics plugin: the intel_rgbd driver's own diagnostics (Intel RealSense, USB 8086:0b*).
+# Boundary: docs/build-plan-v1.md "Plugin boundary". The host appends one verb to `command`:
+#   describe | diagnose --device <id> | act --device <id> --action <name> [--confirm <token>] [--dry-run]
+# and reads diagnostics-record/0 JSON lines (contract/record.py) from stdout.
+# Run by hand (passive: sysfs only, never asks the SDK):
+#   uv run --project /home/bam/driver_realsense --extra real python -m driver_realsense.diagnostics diagnose --passive
+#
+# THIS FILE is the proposed io-diagnostics plugins.d/intel_rgbd.toml, kept in driver_realsense (robotdx/) so the driver
+# carries its own RobotDx declaration. io-diagnostics is not edited from here: copy it over plugins.d/intel_rgbd.toml.
+# tests/test_robotdx_declaration.py loads it with io-diagnostics' own loader.
+
+name = "intel_rgbd"
+description = "Intel RealSense cameras: USB and RealSense serials, USB link, firmware vs recommended, configured streams"
+
+# WHY enabled: plug in the rack and see live what is connected and whether it works (Zach, 2026-10-22). A default
+# diagnose only asks the SDK (rs.context().query_devices() + camera_info, behind its holder check and the rack bus
+# lock) and never opens a stream: query-only, which the peer sessions sharing the rack approved. hardware_reset is
+# an `act` that the host runs only for a person at a TTY with --confirm, never on a schedule (docs/api-v1.md).
+enabled = true
+
+# WHY no `exclusive` group (Zach, 2026-10-29: "they are likely completely different ... should not be blocked"):
+# diagnose takes the rack bus lock SHARED (flock LOCK_SH | LOCK_NB), so two cameras, or a camera and a moteus probe,
+# never fail each other with BusLockHeld; only a rack experiment's LOCK_EX does. It used to queue behind
+# moteus_servo's jobs in the "rack-bus" group (found live 2026-10-22 17:41), and a camera query in the other host
+# still showed that host's CAN probe as "paused", because two hosts' queues cannot see each other.
+# WHY uv run in the driver's own project: pyrealsense2 lives in the driver's env, never in io-diagnostics'.
+# WHY driver_realsense (2026-12-10, pass 2): the diagnostics moved into the driver package (robotparts PEP 0008); the
+# plugin id stays intel_rgbd, so every recorded row, fault and robotparts part keeps its key.
+command = [
+  "uv", "run", "--quiet",
+  "--project", "/home/bam/driver_realsense",
+  "--extra", "real",
+  "python", "-m", "driver_realsense.diagnostics",
+]
+cwd = "/home/bam/driver_realsense"
+
+# Seconds per diagnose call. A live diagnose is uv start + one camera_info query (about 1-2 s per camera).
+timeout_s = 30
+# Seconds per act call, never used by diagnose. WHY 900: rs-fw-update is given 300 s, on-chip calibration 120 s,
+# and a hardware_reset waits up to 15 s for the camera to re-enumerate (real.py HARDWARE_RESET_TIMEOUT_S).
+act_timeout_s = 900
+# Seconds between diagnose calls. Must equal intel_rgbd.diagnostics.DIAGNOSE_PERIOD_S: every status promises it as
+# expected_period_s, and the host marks a record stale after max(3 x period, 5 s).
+period_s = 60
+
+# WHY pause_while (2026-11-16 05:42:42Z: a pick's look on the overhead D435 got "Device or resource busy" mid arm session;
+# this plugin's 60 s diagnose enumerates the SDK and reads camera_info, its probe does the same, and a watch streams frames):
+# the rig dispatcher's rule of 2026-11-16 is that nothing outside the arm session opens the camera while an arm job runs.
+# While a rack queue job is running, or an arm grasp holds (the rack pendulum is told to keep still), RobotDx starts no
+# process of this plugin and its rows say "paused" (plugins.d/README.md, pause_while).
+pause_while = [
+  "/home/bam/.local/state/rack/queue/running/*.json",
+  "/home/bam/.cache/rack-commissioning/arm_grasp_hold",
+]
+# WHY two more (the rig dispatcher, 2026-11-16 follow-up): a pick's look runs just BEFORE its rackq job starts, so running/ alone
+# misses the moment that matters. Stay paused 180 s after the newest file in running/ or done/ (done/ files are rewritten when a
+# job ends), and while a pending job is p0 (priority 0) and ready.
+pause_tail_s = 180
+pause_tail_dirs = ["/home/bam/.local/state/rack/queue/running", "/home/bam/.local/state/rack/queue/done"]
+pause_while_json = [
+  { glob = "/home/bam/.local/state/rack/queue/pending/*.json", match = { priority = 0, ready = true }, reason = "a p0 job is ready" },
+]
+
+# No `matches` here on purpose: the host takes them from the plugin's own `describe` (usb 8086:0b*), the build
+# plan's route, so the driver alone decides which cameras it claims.
