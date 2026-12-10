@@ -1,0 +1,123 @@
+"""``RealSenseCameraPart``: robot_models' camera outside (``CAMERA_RGBD``: RgbdFrame out, CameraSettings) over any
+backend of this driver (rung D3).
+
+    from driver_realsense.part import RealSenseCameraPart
+    camera = RealSenseCameraPart("front")                        # the firmware twin over the packaged sort cell
+    camera.read()                                                # robot_msgs RgbdFrame (rgb8 + 32FC1 m)
+    camera.configure(CameraSettings(exposure_time=0.010))        # CameraSettings, read back as the camera holds it
+    camera.camera_info()                                         # robot_msgs CameraInfo
+
+    twin = FirmwareTwin(IdealScene(depth_m=0.5))                 # or RealSenseCamera(serial): same calls
+    camera = RealSenseCameraPart("front", twin)                  # any RealsenseDriver, started here if it is not
+
+WHY a part outside (Zach, Daily Note 2026-11-29: "all cameras should look the same from the outside"; 2026-12-10, the
+burger): this is what like_keras wraps (``like_keras.part.part_component``, examples/plot_02_like_keras_component.py)
+and what robot_models' conformance suite holds to the contract (tests/test_driver_rulers.py), the same checks every
+camera passes. The mapping is :mod:`driver_realsense.messages` (pure functions); this class only keeps the bookkeeping
+``PartBase`` asks for. Same shape as package_template's driver ``CameraPart`` (556fb34).
+
+A configure must read back as set, so a value the camera would snap to another one (white balance 3005 K -> 3000 K),
+or a manual value an active auto loop would ignore, is refused here before anything is sent.
+"""
+
+from __future__ import annotations
+
+from dataclasses import fields
+from typing import Any
+
+from robot_models.interfaces import camera as camera_contract
+from robot_models.interfaces.base import PartBase
+from robot_msgs.sensor import CameraInfo, CameraSettings, RgbdFrame
+from robot_msgs.std import Header
+
+from . import messages
+from .driver import RealsenseDriver, open_camera
+from .firmware_twin import FirmwareTwin, quantize_config
+from .records import RgbdConfig, SensorNotStartedError
+
+
+def _streaming_config(driver: RealsenseDriver) -> RgbdConfig | None:
+    """The config the driver streams now, or None when it is not started."""
+
+    try:
+        return driver.read_back()
+    except SensorNotStartedError:
+        return None
+
+
+class RealSenseCameraPart(PartBase):
+    """``CAMERA_RGBD`` over a RealSense backend. ``driver``: any :class:`~driver_realsense.driver.RealsenseDriver`
+    (default ``open_camera(backend, **options)``). ``config``: what the part starts the driver with and what a reset
+    returns to (default: the driver's own if it already streams, else ``RealsenseConfig().manual()``)."""
+
+    settings_type = CameraSettings
+    kind = "rgbd"
+    UTILITIES = camera_contract.UTILITIES
+
+    def __init__(self, name: str, driver: RealsenseDriver | None = None, *, backend: str = "firmware_twin",
+                 config: RgbdConfig | None = None, **options: Any) -> None:
+        super().__init__(name)
+        self.driver = driver if driver is not None else open_camera(backend, **options)
+        self.simulated = isinstance(self.driver, FirmwareTwin)
+        streaming = _streaming_config(self.driver)
+        if config is None and streaming is not None:
+            self.config = streaming
+        else:
+            self.config = quantize_config(config if config is not None else RgbdConfig().manual())
+            self.driver.start(self.config)
+        self.period_s = 1.0 / self.config.color.fps  # like_keras places the component at this rate
+
+    # ---- the stream
+    def _read(self) -> RgbdFrame:
+        return messages.to_rgbd_frame(self.driver.capture(), frame_id=f"{self.name}_optical")
+
+    def camera_info(self) -> CameraInfo:
+        intrinsics = self.driver.description.color_intrinsics
+        k = [[intrinsics.fx, 0.0, intrinsics.ppx], [0.0, intrinsics.fy, intrinsics.ppy], [0.0, 0.0, 1.0]]
+        lens = {"d": list(intrinsics.coeffs)} if any(intrinsics.coeffs) else {}
+        return CameraInfo(width=intrinsics.width, height=intrinsics.height, k=k,
+                          header=Header(frame_id=f"{self.name}_optical"), **lens)
+
+    # ---- settings
+    def _settings(self) -> CameraSettings:
+        return messages.to_camera_settings(self.driver.read_back(), frame_id=self.name)
+
+    def _apply(self, changes: dict[str, Any]) -> None:
+        current = self.driver.read_back()
+        try:
+            wanted = messages.from_camera_settings(CameraSettings(**changes), current)
+        except ValueError as error:  # out of the option's range: RealsenseConfig refuses it
+            raise ValueError(f"{self.name!r}: {error}") from None
+        held = quantize_config(wanted)
+        for section_name in ("color", "depth"):
+            asked, kept = getattr(wanted, section_name), getattr(held, section_name)
+            for item in fields(asked):
+                if getattr(asked, item.name) != getattr(kept, item.name):
+                    raise ValueError(f"{self.name!r}: {section_name}.{item.name}={getattr(asked, item.name):g} would be "
+                                     f"held as {getattr(kept, item.name):g} (the camera snaps it)")
+        if "exposure_time" in changes and wanted.color.auto_exposure:
+            raise ValueError(f"{self.name!r}: auto exposure is on, so the camera ignores a manual exposure_time; "
+                             "set auto_exposure=False with it")
+        if "white_balance" in changes and wanted.color.auto_white_balance:
+            raise ValueError(f"{self.name!r}: auto white balance is on, so the camera ignores a manual white_balance; "
+                             "set auto_white_balance=False with it")
+        self.driver.apply(wanted)
+
+    # ---- utilities
+    def _reset(self) -> None:
+        self.driver.hardware_reset()
+        self.driver.start(self.config)
+
+    def _identify(self) -> dict[str, Any]:
+        frame = self.read()
+        return {"kind": self.kind, "stamp": float(frame.header.stamp), "width": int(frame.color.width),
+                "height": int(frame.color.height), "mean_level": round(float(frame.color.data.mean()), 2)}
+
+    def _close(self) -> None:
+        try:
+            self.driver.stop()
+        except SensorNotStartedError:
+            pass
+
+
+__all__ = ["RealSenseCameraPart"]
