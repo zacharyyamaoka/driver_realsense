@@ -20,7 +20,7 @@ emit the same ``RgbdFrame``, report actual device state through
 ``RealsenseConfig`` is this driver's config type (the same class as ``RgbdConfig``).
 """
 
-from . import discovery, messages
+from . import discovery, messages, replay
 from .discovery import MATCHES, discover
 from .driver import BACKENDS, DRIVER_METHODS, RealsenseDriver, open_camera
 from .options import (
@@ -63,6 +63,7 @@ __all__ = [
     "discover",
     "discovery",
     "messages",
+    "replay",
     "FirmwareTwin",
     "IdealCameraPlant",
     "Plant",

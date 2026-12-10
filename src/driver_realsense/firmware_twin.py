@@ -387,12 +387,15 @@ def read_back(state: FirmwareState) -> RgbdConfig:
 
     if not state.streaming or state.config is None:
         raise SensorNotStartedError("sensor is not streaming; call start(config)")
-    color = state.config.color
+    # WHY fold the option values back in: the real read_back reads the device's options, so a coupling (a laser_power
+    # write turning the emitter back on) shows in it even when the requested config said otherwise.
+    config = config_from_options(state.model, state.options, state.config)
+    color = config.color
     if color.auto_exposure:
         color = replace(color, exposure=round(state.auto_exposure))
     if color.auto_white_balance:
         color = replace(color, white_balance_k=_quantize(state.auto_white_balance_k, WHITE_BALANCE_STEP_K, 2800.0))
-    return RgbdConfig(color=color, depth=state.config.depth)
+    return RgbdConfig(color=color, depth=config.depth)
 
 
 # ---- the I/O shell ---------------------------------------------------------------------------------------------------
