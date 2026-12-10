@@ -3,12 +3,12 @@
 =========================================
 
 Start the D435 twin, write options the way the real camera takes them (snapped to its step, refused out of range),
-and take one aligned RGB + depth frame. Swap ``RealSenseDigitalTwin`` for ``RealSenseCamera`` and nothing else changes.
+and take one aligned RGB + depth frame. Swap ``FirmwareTwin`` for ``RealSenseCamera`` and nothing else changes.
 """
 
-from driver_realsense import OptionOutOfRangeError, RealSenseDigitalTwin, RealsenseConfig
+from driver_realsense import FirmwareTwin, OptionOutOfRangeError, RealsenseConfig
 
-camera = RealSenseDigitalTwin(model="D435")  # or RealSenseCamera(): same calls
+camera = FirmwareTwin(model="D435")  # or RealSenseCamera(): same calls
 camera.start(RealsenseConfig().manual().with_color(exposure=250))
 print("white balance 3005 K ->", camera.conf_set("color.white_balance", 3005))
 print("laser power 200 ->", camera.conf_set("laser_power", 200))

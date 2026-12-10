@@ -45,3 +45,23 @@ untracked in bam_ws), `dist/`. `generic_rgbd_camera` stays in bam_ws and is used
 (the last two from robotparts `templates/dora_driver/example_driver/` at robotparts HEAD
 `bbf4a3f`, renamed), `dataflow.yml`, `bin/`, `tests/_real_gate.py`, `tests/test_options_contract.py`,
 `tests/test_twin_options.py`, `tests/test_dora_service.py`, `examples/plot_01_twin_quickstart.py`.
+
+## Pass 2 (2026-12-10): firmware twin, plant plug, discovery, ladder, RobotDx
+
+From Zach's seven decisions (coordinator brief, 2026-12-10). Nothing was lifted; everything below is new or reshaped.
+
+- `twin.py` -> `firmware_twin.py` (`FirmwareTwin`, the pure `step` / `auto_step` core and its frozen types);
+  `twin.py` is now an alias module (`RealSenseDigitalTwin = FirmwareTwin`). `options.py` gained the pure
+  `write_option` / `couple` / `default_values`; `OptionTable` delegates to them. `real.py` reads its push order
+  (`COLOR_OPTIONS`, `DEPTH_OPTIONS`) from `firmware_twin.py`.
+- **Behaviour change:** the twin's `read_back()` folds the option values back into the config (as the real one reads
+  the device), so a coupling shows in it. No existing test changed or was weakened.
+- New: `plant.py`, `messages.py`, `discovery.py`, `replay.py`, `vendor_tool.py`, `robotdx/intel_rgbd.toml`,
+  `examples/00_vendor_only.py`, `tools/record_conf_session.py`, `tools/extract_gallery_session.py`, and tests
+  `test_firmware_twin.py`, `test_discovery_and_messages.py`, `test_replay.py`, `test_vendor_tool.py`,
+  `test_robotdx_declaration.py`. Decision record: `docs/peps/0003-firmware-twin-pure-core-plant-plug.md`.
+- `docs/evidence/2026-08-22-d435-gallery-readback.jsonl`: reconstructed by `tools/extract_gallery_session.py` from
+  bam_ws `src/core/mdp/agent/sensors/intel_rgbd/out/gallery/index.html` (untracked there; sha256 `609f3fac…6c6d`,
+  written 2026-08-22 on the rack D435 044322072026, fw 5.15.1): the REAL read-back column of its "requested vs read
+  back" table. Only the final read-back of ten fields survives in that file, so that is all the session claims.
+- `mujoco_scene.py` is unchanged in behaviour and marked `MOVES_TO = "robot_models"`.

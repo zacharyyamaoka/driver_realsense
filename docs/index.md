@@ -23,6 +23,14 @@ one: <figure class="hero" markdown>![what it shows](assets/hero.png)<figcaption>
 
 --8<-- "README.md:scope"
 
+## API
+
+--8<-- "README.md:api"
+
+## Success ladder
+
+--8<-- "README.md:ladder"
+
 ## Where to go next
 
 --8<-- "README.md:docs-map"
