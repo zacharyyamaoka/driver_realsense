@@ -587,8 +587,7 @@ class FirmwareTwin:
         sensor_linear = np.asarray(render.pixels, dtype=np.float32)
         self.state, exposure, white_balance_k = auto_step(self.state, sensor_linear, color)
         rgb = isp.develop_color(sensor_linear, color, white_balance_k=white_balance_k, rng=self._rng)
-        depth_m = isp.depth_pipeline(np.asarray(render.depth_m, dtype=np.float32), config.depth, optics.fx,
-                                     rng=self._rng)
+        depth_m = isp.depth_pipeline(render.depth_m, config.depth, optics.fx, rng=self._rng)  # casts to float32 once
         self.state = replace(self.state, frame_number=self.state.frame_number + 1)
         return RgbdFrame(rgb=rgb, depth_m=depth_m, timestamp_s=timestamp_s, frame_number=self.state.frame_number,
                          actual_exposure=exposure, actual_gain=color.gain)

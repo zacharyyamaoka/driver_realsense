@@ -22,6 +22,7 @@ subpixel error and dropout probability driven by emitter/laser settings.
 
 from __future__ import annotations
 
+import functools
 import math
 
 import numpy as np
@@ -106,20 +107,46 @@ def estimate_white_balance_k(linear_rgb: np.ndarray) -> float:
     means = np.maximum(linear_rgb.reshape(-1, 3).mean(axis=0), 1e-6)
     needed = float(means @ _LUMA_WEIGHTS) / means
     needed = needed / float(needed @ _LUMA_WEIGHTS)
-    candidates = np.arange(2800.0, 6500.0 + 1.0, 10.0)
-    errors = [
-        float(np.sum((white_balance_gains(kelvin) - needed) ** 2)) for kelvin in candidates
-    ]
-    return float(candidates[int(np.argmin(errors))])
+    squared = np.square(_white_balance_table() - needed)
+    # WHY summed column by column, left to right: the same rounding as np.sum over each 3-vector (the per-candidate
+    # loop this replaced), so the argmin, and every AWB frame, is unchanged (tests/test_isp_parity.py).
+    errors = (squared[:, 0] + squared[:, 1]) + squared[:, 2]
+    return float(_WHITE_BALANCE_CANDIDATES_K[int(np.argmin(errors))])
+
+
+_WHITE_BALANCE_CANDIDATES_K = np.arange(2800.0, 6500.0 + 1.0, 10.0)
+
+
+@functools.cache
+def _white_balance_table() -> np.ndarray:
+    """``white_balance_gains`` of every AWB candidate (371 x 3), computed once: the AWB loop ran 371 Python
+    blackbody fits per frame before."""
+
+    table = np.array([white_balance_gains(float(kelvin)) for kelvin in _WHITE_BALANCE_CANDIDATES_K])
+    table.flags.writeable = False
+    return table
 
 
 def _small_blur(image: np.ndarray) -> np.ndarray:
-    """Separable [1 2 1]/4 blur with edge padding; no SciPy dependency."""
+    """Separable [1 2 1]/4 blur with edge padding; no SciPy dependency.
 
-    padded = np.pad(image, ((1, 1), (0, 0), (0, 0)), mode="edge")
-    image = (padded[:-2] + 2.0 * padded[1:-1] + padded[2:]) / 4.0
-    padded = np.pad(image, ((0, 0), (1, 1), (0, 0)), mode="edge")
-    return (padded[:, :-2] + 2.0 * padded[:, 1:-1] + padded[:, 2:]) / 4.0
+    The same arithmetic as the padded form ``(above + 2 * centre + below) / 4`` per axis, in that order, without a
+    padded copy per axis (edge padding = the edge row or column counted as its own neighbour).
+    """
+
+    vertical = np.multiply(image, 2.0)
+    vertical[1:] += image[:-1]
+    vertical[:1] += image[:1]
+    vertical[:-1] += image[1:]
+    vertical[-1:] += image[-1:]
+    vertical /= 4.0
+    blurred = np.multiply(vertical, 2.0)
+    blurred[:, 1:] += vertical[:, :-1]
+    blurred[:, :1] += vertical[:, :1]
+    blurred[:, :-1] += vertical[:, 1:]
+    blurred[:, -1:] += vertical[:, -1:]
+    blurred /= 4.0
+    return blurred
 
 
 def hue_saturation_matrix(hue_deg: float, saturation: float) -> np.ndarray:
@@ -181,38 +208,102 @@ def develop_color(
     """
 
     white_balance_k = controls.white_balance_k if white_balance_k is None else white_balance_k
-    linear = np.asarray(sensor_linear_rgb, dtype=np.float32).copy()
     gain_factor = controls.gain / COLOR_REFERENCE_GAIN
+    # WHY every stage writes in place (out=), in float32 (2026-12-10, the twin ran 6.7 fps at 30 configured): the
+    # stages are the same float32 operations in the same order as before, so every output byte is unchanged
+    # (tests/test_isp_parity.py against the frozen tests/_isp_reference.py); only temporaries and copies are gone.
+    # No lookup table for the gamma: it would move pixels by one code at rounding edges.
+    sensor = np.asarray(sensor_linear_rgb)
+    if sensor.dtype != np.float32:
+        sensor = sensor.astype(np.float32)
 
-    # ISP white balance (von Kries gains for the configured illuminant).
-    linear *= white_balance_gains(white_balance_k).astype(np.float32)
-
-    # Read noise grows with analog gain; shot-like noise grows with signal.
-    if rng is not None:
-        sigma = 0.002 + 0.010 * max(gain_factor - 1.0, 0.0)
-        noise = rng.normal(0.0, 1.0, size=linear.shape).astype(np.float32)
-        linear += noise * (sigma + 0.004 * np.sqrt(np.clip(linear, 0.0, None)))
-
-    linear = np.clip(linear, 0.0, 1.0)
-
-    # Gamma encode.  The UVC gamma control is gamma*100 with default 300;
-    # relative to the default it bends mids brighter (500) or darker (100).
+    gains = white_balance_gains(white_balance_k).astype(np.float32)
+    sigma = 0.002 + 0.010 * max(gain_factor - 1.0, 0.0)
     exponent = (1.0 / SRGB_DECODE_GAMMA) * (300.0 / controls.gamma)
-    encoded = linear**exponent
-
-    # Proc-amp stages operate on the encoded image, like the UVC unit.
-    encoded += controls.brightness / 256.0
-    encoded = 0.5 + (encoded - 0.5) * (controls.contrast / 50.0)
-
     matrix = hue_saturation_matrix(controls.hue_deg, controls.saturation).astype(np.float32)
-    encoded = encoded @ matrix.T
-
     amount = (controls.sharpness - 50.0) / 50.0
-    if abs(amount) > 1e-6:
-        blurred = _small_blur(encoded)
-        encoded = blurred + (1.0 + amount) * (encoded - blurred)
+    sharpen = abs(amount) > 1e-6
 
-    return (np.clip(encoded, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)
+    # WHY in row blocks of ~16k pixels: every stage up to the hue matrix is per pixel, so running them block by block
+    # keeps the working set in the core's cache instead of streaming eight full-frame passes through memory; the noise
+    # is drawn block by block from the same stream in the same (C) order, so the draws are the same.
+    encoded = np.empty(sensor.shape, dtype=np.float32)
+    output = np.empty(sensor.shape, dtype=np.uint8)
+    rows = max(1, _BLOCK_PIXELS * 3 // max(1, sensor[0].size)) if sensor.ndim > 1 else len(sensor)
+    linear = np.empty((rows, *sensor.shape[1:]), dtype=np.float32)
+    scratch = np.empty_like(linear)
+    noise = np.empty(linear.shape, dtype=np.float64) if rng is not None else None
+    for top in range(0, len(sensor), rows):
+        count = min(rows, len(sensor) - top)
+        block, spare = linear[:count], scratch[:count]
+
+        # ISP white balance (von Kries gains for the configured illuminant). Never writes the input.
+        np.multiply(sensor[top:top + count], gains, out=block)
+
+        # Read noise grows with analog gain; shot-like noise grows with signal.
+        if noise is not None:
+            np.maximum(block, 0.0, out=spare)  # clip(linear, 0, None)
+            np.sqrt(spare, out=spare)
+            np.multiply(spare, 0.004, out=spare)
+            np.add(spare, sigma, out=spare)
+            # WHY standard_normal, then a float32 cast: rng.normal(0, 1) is 0 + 1 * standard_normal, the same draws
+            # from the same stream, so the generator ends where it always did and the next frame's noise is too.
+            draws = noise[:count]
+            rng.standard_normal(out=draws)
+            block_noise = draws.astype(np.float32)
+            np.multiply(block_noise, spare, out=spare)
+            np.add(block, spare, out=block)
+
+        np.clip(block, 0.0, 1.0, out=block)
+
+        # Gamma encode.  The UVC gamma control is gamma*100 with default 300;
+        # relative to the default it bends mids brighter (500) or darker (100).
+        gamma_encoded = _power(block, exponent)
+
+        # Proc-amp stages operate on the encoded image, like the UVC unit.
+        if controls.brightness != 0.0:  # x + 0 is x: skipping it changes no byte
+            np.add(gamma_encoded, controls.brightness / 256.0, out=gamma_encoded)
+        np.subtract(gamma_encoded, 0.5, out=gamma_encoded)
+        if controls.contrast != 50.0:  # x * 1 is x
+            np.multiply(gamma_encoded, controls.contrast / 50.0, out=gamma_encoded)
+        np.add(gamma_encoded, 0.5, out=gamma_encoded)
+
+        target = encoded[top:top + count]
+        np.matmul(gamma_encoded, matrix.T, out=target)
+        if not sharpen:
+            _quantize_into(target, output[top:top + count])
+
+    if sharpen:  # spatial: needs whole-frame neighbours
+        blurred = _small_blur(encoded)
+        np.subtract(encoded, blurred, out=encoded)
+        np.multiply(encoded, 1.0 + amount, out=encoded)
+        np.add(blurred, encoded, out=encoded)
+        _quantize_into(encoded, output)
+    return output
+
+
+_BLOCK_PIXELS = 16384
+
+
+def _quantize_into(encoded: np.ndarray, output: np.ndarray) -> None:
+    """``(clip(encoded, 0, 1) * 255 + 0.5)`` truncated to uint8, written into ``output`` (``encoded`` is consumed)."""
+
+    np.clip(encoded, 0.0, 1.0, out=encoded)
+    np.multiply(encoded, 255.0, out=encoded)
+    np.add(encoded, 0.5, out=encoded)
+    np.copyto(output, encoded, casting="unsafe")  # the same float -> uint8 cast as astype(np.uint8)
+
+
+def _power(base: np.ndarray, exponent: float) -> np.ndarray:
+    """``base ** exponent``, in place where that is byte for byte what the ``**`` operator gives.
+
+    WHY the special exponents keep ``**``: numpy maps ``** 0.5`` / ``** 2`` / ``** 1`` / ``** -1`` / ``** 0`` to
+    sqrt / square / copy / reciprocal / ones, which round differently from ``np.power``.
+    """
+
+    if exponent in (-1.0, 0.0, 0.5, 1.0, 2.0):
+        return base**exponent
+    return np.power(base, exponent, out=base)
 
 
 def auto_exposure_step(current_exposure: float, mean_linear_luma: float, fps: int) -> float:
@@ -243,8 +334,12 @@ def depth_pipeline(
     the device depth unit.  Returns float32 meters with 0.0 for no-data.
     """
 
-    depth = ideal_depth_m.astype(np.float32, copy=True)
-    invalid = (depth < D435_MIN_DEPTH_M) | (depth > D435_MAX_DEPTH_M) | ~np.isfinite(depth)
+    # WHY in place, float32, the same operations in the same order (2026-12-10): byte-identical to the
+    # allocate-per-stage form it replaced (tests/test_isp_parity.py); the bounds compare in float32 as before.
+    depth = np.array(ideal_depth_m, dtype=np.float32)  # a copy: the input is never written
+    invalid = np.less(depth, D435_MIN_DEPTH_M)
+    invalid |= np.greater(depth, D435_MAX_DEPTH_M)
+    invalid |= ~np.isfinite(depth)
 
     if controls.emitter_enabled and controls.laser_power > 0.0:
         assist = controls.laser_power / 150.0
@@ -256,14 +351,20 @@ def depth_pipeline(
         dropout = NO_EMITTER_DROPOUT_FRACTION
 
     if rng is not None:
-        sigma = subpixel * depth**2 / (intrinsics_fx * D435_STEREO_BASELINE_M)
-        depth += rng.normal(0.0, 1.0, size=depth.shape).astype(np.float32) * sigma
+        sigma = np.square(depth)
+        np.multiply(sigma, subpixel, out=sigma)
+        np.divide(sigma, intrinsics_fx * D435_STEREO_BASELINE_M, out=sigma)
+        noise = rng.standard_normal(size=depth.shape).astype(np.float32)  # = rng.normal(0, 1): the same draws
+        np.multiply(noise, sigma, out=sigma)
+        np.add(depth, sigma, out=depth)
         invalid |= rng.random(size=depth.shape) < dropout
 
     quantum = np.float32(0.001)
-    depth = np.round(depth / quantum) * quantum
-    depth[invalid] = 0.0
-    return np.clip(depth, 0.0, D435_MAX_DEPTH_M).astype(np.float32)
+    np.divide(depth, quantum, out=depth)
+    np.round(depth, out=depth)
+    np.multiply(depth, quantum, out=depth)
+    np.copyto(depth, 0.0, where=invalid)
+    return np.clip(depth, 0.0, D435_MAX_DEPTH_M, out=depth)
 
 
 def decode_srgb(rgb_uint8: np.ndarray) -> np.ndarray:
