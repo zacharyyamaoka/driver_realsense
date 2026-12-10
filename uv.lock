@@ -184,6 +184,15 @@ wheels = [
 ]
 
 [[package]]
+name = "dataclass-values"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e8/72/1e5c659c6780337908517cc0fbfb86c09e7b84976c9dc7e228797e339200/dataclass_values-0.2.0.tar.gz", hash = "sha256:e5d62ec122b94bb44d5b7f3cab186b54af9af036e435c136f50ec4d6338fcaf2", size = 19126, upload-time = "2026-12-10T14:33:39.578Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/50/79/c6055e721a562d4603c9c858fcf7b48ba29eb7ff71e0cc6542c3b6508731/dataclass_values-0.2.0-py3-none-any.whl", hash = "sha256:4f8a25c29137b711d869963f21fc648def018de1f7bdbab3e632a03fd56671b0", size = 11099, upload-time = "2026-12-10T14:33:38.687Z" },
+]
+
+[[package]]
 name = "dora-rs"
 version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
@@ -211,6 +220,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },
+    { name = "robot-msgs" },
 ]
 
 [package.optional-dependencies]
@@ -220,6 +230,9 @@ dora = [
 ]
 real = [
     { name = "pyrealsense2" },
+]
+robot-models = [
+    { name = "robot-models-lib" },
 ]
 sim = [
     { name = "generic-rgbd-camera", extra = ["mujoco"] },
@@ -231,6 +244,7 @@ test = [
     { name = "mujoco" },
     { name = "pyrealsense2" },
     { name = "pytest" },
+    { name = "robot-models-lib" },
 ]
 
 [package.dev-dependencies]
@@ -258,8 +272,11 @@ requires-dist = [
     { name = "pyrealsense2", marker = "extra == 'real'", specifier = "==2.58.3.10794" },
     { name = "pyrealsense2", marker = "extra == 'test'", specifier = "==2.58.3.10794" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
+    { name = "robot-models-lib", marker = "extra == 'robot-models'", editable = "/home/bam/robot_models" },
+    { name = "robot-models-lib", marker = "extra == 'test'", editable = "/home/bam/robot_models" },
+    { name = "robot-msgs", editable = "/home/bam/robot_msgs" },
 ]
-provides-extras = ["real", "sim", "dora", "test"]
+provides-extras = ["real", "sim", "dora", "robot-models", "test"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8" }]
@@ -1145,6 +1162,57 @@ sdist = { url = "https://files.pythonhosted.org/packages/ac/c3/e2a2b89f2d3e2179a
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a0/f4/c67b0b3f1b9245e8d266f0f112c500d50e5b4e83cb6f3b71b6528104182a/requests-2.34.2-py3-none-any.whl", hash = "sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0", size = 73075, upload-time = "2026-05-14T19:25:26.443Z" },
 ]
+
+[[package]]
+name = "robot-models-lib"
+version = "0.4.0"
+source = { editable = "/home/bam/robot_models" }
+dependencies = [
+    { name = "numpy" },
+    { name = "robot-msgs" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "coal", marker = "extra == 'contact'", specifier = ">=3.0.2,<3.1" },
+    { name = "coal", marker = "extra == 'test'", specifier = "==3.0.2" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
+    { name = "robot-msgs", editable = "/home/bam/robot_msgs" },
+    { name = "trimesh", marker = "extra == 'contact'", specifier = ">=4.0" },
+    { name = "trimesh", marker = "extra == 'test'", specifier = ">=4.0" },
+]
+provides-extras = ["contact", "test"]
+
+[[package]]
+name = "robot-msgs"
+version = "0.28.0"
+source = { editable = "/home/bam/robot_msgs" }
+dependencies = [
+    { name = "dataclass-values" },
+    { name = "numpy" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "dataclass-values", specifier = ">=0.1.0" },
+    { name = "imageio-ffmpeg", marker = "extra == 'test'", specifier = ">=0.5" },
+    { name = "imageio-ffmpeg", marker = "extra == 'viz'", specifier = ">=0.5" },
+    { name = "matplotlib", marker = "extra == 'test'", specifier = ">=3.8" },
+    { name = "matplotlib", marker = "extra == 'viz'", specifier = ">=3.8" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "opencv-python-headless", marker = "extra == 'test'", specifier = ">=4.8" },
+    { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
+    { name = "rerun-sdk", marker = "extra == 'rerun'", specifier = "==0.40.0" },
+    { name = "rerun-sdk", marker = "extra == 'test'", specifier = "==0.40.0" },
+    { name = "robot-msgs", extras = ["viz"], marker = "extra == 'rerun'" },
+    { name = "rosbags", marker = "extra == 'ros'", specifier = ">=0.10" },
+    { name = "rosbags", marker = "extra == 'test'", specifier = ">=0.10" },
+    { name = "scipy", marker = "extra == 'test'", specifier = ">=1.11" },
+    { name = "viser", marker = "extra == 'test'", specifier = "==1.1.1" },
+    { name = "viser", marker = "extra == 'viser'", specifier = "==1.1.1" },
+]
+provides-extras = ["viz", "ros", "rerun", "viser", "test"]
 
 [[package]]
 name = "tqdm"

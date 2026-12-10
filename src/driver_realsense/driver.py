@@ -1,9 +1,9 @@
 """The base driver (docs/drivers.md, robotparts): one API, a real backend and a twin.
 
-``RealSenseCamera`` (real.py, pyrealsense2) and ``RealSenseDigitalTwin`` (twin.py, a modeled ISP over a scene) share
-these methods; :data:`DRIVER_METHODS` names them and the tests check both classes carry every one.
+``RealSenseCamera`` (real.py, pyrealsense2) and ``FirmwareTwin`` (firmware_twin.py: the camera's option table and
+onboard ISP loops over a plant) share these methods; :data:`DRIVER_METHODS` names them and the tests check both classes carry every one.
 
-    camera = open_camera("twin")                      # or open_camera("real", serial="…")
+    camera = open_camera("firmware_twin")             # or open_camera("real", serial="…")
     camera.start(RealsenseConfig().manual())
     camera.conf_set("color.gain", 40)                # accept / reject / quantize as the device does
     frame = camera.capture()
@@ -50,21 +50,27 @@ class RealsenseDriver(Protocol):
     def description(self) -> CameraDescription: ...
 
 
-def open_camera(backend: str = "twin", *, serial: str | None = None, model: str | None = None,
+BACKENDS = ("real", "firmware_twin")
+BACKEND_ALIASES = {"twin": "firmware_twin"}  # WHY: the pass-1 backend word, kept so existing callers keep working
+
+
+def open_camera(backend: str = "firmware_twin", *, serial: str | None = None, model: str | None = None,
                 **twin_kwargs: Any) -> RealsenseDriver:
-    """``backend="real"`` -> RealSenseCamera (needs the ``[real]`` extra and a camera); ``"twin"`` -> the twin.
+    """``backend="real"`` -> RealSenseCamera (needs the ``[real]`` extra and a camera); ``"firmware_twin"`` (alias
+    ``"twin"``) -> :class:`~driver_realsense.firmware_twin.FirmwareTwin`.
 
     Nothing is opened until ``start()``; the real constructor only lists device serials when none is given.
     """
 
+    backend = BACKEND_ALIASES.get(backend, backend)
     if backend == "real":
         from .real import RealSenseCamera
 
         return RealSenseCamera(serial, model=model)
-    if backend == "twin":
-        from .twin import RealSenseDigitalTwin
+    if backend == "firmware_twin":
+        from .firmware_twin import FirmwareTwin
 
         if serial is not None:
             twin_kwargs["serial"] = serial
-        return RealSenseDigitalTwin(model=model or "D435", **twin_kwargs)
-    raise ValueError(f"backend must be 'real' or 'twin', not {backend!r}")
+        return FirmwareTwin(model=model or "D435", **twin_kwargs)
+    raise ValueError(f"backend must be one of {BACKENDS} (or the alias 'twin'), not {backend!r}")

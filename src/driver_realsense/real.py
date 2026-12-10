@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from .firmware_twin import COLOR_OPTIONS, DEPTH_OPTIONS
 from .options import (
     OptionAmbiguousError,
     OptionError,
@@ -73,31 +74,11 @@ def find_device_serials() -> tuple[str, ...]:
 class RealSenseCamera:
     """A physical D435 behind the shared RGBD sensor contract."""
 
-    # (config field, rs option name) pairs pushed to each sensor, in order.
-    # Auto toggles go first so manual values land with the autos already off.
-    _COLOR_OPTIONS = (
-        ("auto_exposure", "enable_auto_exposure"),
-        ("exposure", "exposure"),
-        ("gain", "gain"),
-        ("auto_white_balance", "enable_auto_white_balance"),
-        ("white_balance_k", "white_balance"),
-        ("brightness", "brightness"),
-        ("contrast", "contrast"),
-        ("gamma", "gamma"),
-        ("saturation", "saturation"),
-        ("sharpness", "sharpness"),
-        ("hue_deg", "hue"),
-    )
-    # laser_power must land BEFORE emitter_enabled: writing laser power
-    # re-enables the emitter (measured on fw 5.15.1), so an explicit
-    # emitter_enabled=False has to be the last word.
-    _DEPTH_OPTIONS = (
-        ("auto_exposure", "enable_auto_exposure"),
-        ("exposure_us", "exposure"),
-        ("gain", "gain"),
-        ("laser_power", "laser_power"),
-        ("emitter_enabled", "emitter_enabled"),
-    )
+    # (config field, rs option name) pairs pushed to each sensor, in order: auto toggles first, and laser_power
+    # BEFORE emitter_enabled (writing laser power re-enables the emitter, measured fw 5.15.1). WHY defined in
+    # firmware_twin.py: the twin pushes in exactly this order and must import without pyrealsense2.
+    _COLOR_OPTIONS = COLOR_OPTIONS
+    _DEPTH_OPTIONS = DEPTH_OPTIONS
 
     def __init__(self, serial: str | None = None, *, model: str | None = None):
         self._rs = _load_pyrealsense2()

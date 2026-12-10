@@ -219,13 +219,13 @@ def run(node: Any, service: Service) -> None:
 
 
 def camera_from_env(env: dict[str, str] | None = None) -> Any:
-    """REALSENSE_TWIN=1 -> the twin (REALSENSE_MODEL, default D435); else the real camera (REALSENSE_SERIAL)."""
+    """REALSENSE_TWIN=1 -> the firmware twin (REALSENSE_MODEL, default D435); else the real camera (REALSENSE_SERIAL)."""
 
     env = os.environ if env is None else env
     from .driver import open_camera
 
     if env.get("REALSENSE_TWIN") == "1":
-        return open_camera("twin", model=env.get("REALSENSE_MODEL") or "D435")
+        return open_camera("firmware_twin", model=env.get("REALSENSE_MODEL") or "D435")
     return open_camera("real", serial=env.get("REALSENSE_SERIAL") or None, model=env.get("REALSENSE_MODEL") or None)
 
 

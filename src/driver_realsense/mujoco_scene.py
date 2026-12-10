@@ -1,7 +1,12 @@
-"""The digital twin's world: an owned MuJoCo scene rendered as ideal RGBD.
+"""The default plant behind the firmware twin's plug: an owned MuJoCo scene rendered as ideal RGBD.
 
-The twin (:class:`driver_realsense.twin.RealSenseDigitalTwin`) is scene-agnostic;
-anything satisfying :class:`driver_realsense.twin.SceneSource` works.  This
+**MOVES TO robot_models.** This is physics and rendering, not camera firmware (Zach, 2026-12-10: the physics behind a
+twin "belongs to robot models not sim2real"). It stays here, behind :class:`driver_realsense.plant.Plant`, only until
+robot_models has a camera-world module to receive it; this lane may not edit robot_models. Nothing in the firmware
+twin depends on it except as the default plug (``FirmwareTwin(scene=None)``). See README "Left".
+
+The firmware twin (:class:`driver_realsense.firmware_twin.FirmwareTwin`) is plant-agnostic;
+anything satisfying :class:`driver_realsense.plant.Plant` works.  This
 default implementation renders the packaged waste-sort cell with a camera
 whose vertical FOV matches the D435 RGB module, and returns *ideal* pixels
 — the twin's ISP model owns every camera imperfection.
@@ -27,6 +32,8 @@ from pathlib import Path
 import numpy as np
 
 from .records import Intrinsics, WorldSnapshot
+
+MOVES_TO = "robot_models"  # WHY a constant: tests and docs name what still has to move, so it cannot be forgotten
 
 # EGL keeps offscreen rendering GPU-backed and display-free on Linux;
 # a caller-set MUJOCO_GL always wins.

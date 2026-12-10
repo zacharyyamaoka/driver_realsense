@@ -257,19 +257,72 @@ def unverified_rows(models: Iterable[str] = ("D435", "D405")) -> list[OptionSpec
     return [row for model in models for row in MODELS[model].rows if not row.verified]
 
 
+OptionValues = dict[tuple[str, str], float]
+"""What the device holds: ``(physical sensor, option name) -> value``. A plain dict; the pure functions below never
+mutate the one they are handed."""
+
+
+def default_values(model: str) -> OptionValues:
+    """Every option at its default: what a hardware reset leaves (measured on the D435)."""
+
+    return {row.key: row.default for row in model_options(model).rows}
+
+
+def write_option(model: str, values: OptionValues, option: str, value: float) -> tuple[OptionValues, float]:
+    """The device's write rule as a pure function: ``(values after the write, the value now held)``.
+
+    Validate, snap, write, then apply the couplings (``couple``). Raises an :class:`OptionError` subclass and leaves
+    ``values`` untouched on a refusal.
+    """
+
+    table = model_options(model)
+    row = table.resolve(option)
+    if row.read_only:
+        raise OptionReadOnlyError(f"{canonical_model(model)} {row.sensor}.{row.name} is read-only")
+    snapped = quantize_checked(f"{row.sensor}.{row.name}", value, row.minimum, row.maximum, row.step)
+    after = dict(values)
+    before = after[row.key]
+    after[row.key] = snapped
+    after = couple(table, row, before, snapped, after)
+    return after, after[row.key]
+
+
+def couple(table: ModelOptions, row: OptionSpec, before: float, after: float, values: OptionValues) -> OptionValues:
+    """Options that change together on the device; returns a new dict.
+
+    - D435 ``laser_power`` write -> ``emitter_enabled`` = 1 (measured, fw 5.15.1: "writing laser power
+      re-enables the emitter"; that is why the driver writes ``emitter_enabled`` last).
+    - D435 colour ``enable_auto_exposure`` = 0 written while already 0 -> colour ``exposure`` back to its 166
+      default (measured 2026-11-10, fw 5.15.1 at 1920x1080@15; only the redundant write was observed, so only
+      that is modelled; it is why the driver never re-writes a value the device holds).
+    """
+
+    values = dict(values)
+    if table.model == "D435":
+        if row.key == ("depth", "laser_power"):
+            values[("depth", "emitter_enabled")] = 1.0
+        if row.key == ("color", "enable_auto_exposure") and before == 0.0 and after == 0.0:
+            values[("color", "exposure")] = table.spec("color", "exposure").default
+    return values
+
+
 class OptionTable:
-    """The twin's live option values for one model, with the device's write rules and couplings."""
+    """A mutable shell over :func:`write_option`: one model's live option values.
+
+    Kept for callers of the pass-1 API; the firmware twin itself carries its values in
+    :class:`~driver_realsense.firmware_twin.FirmwareState` and calls the pure functions.
+    """
 
     def __init__(self, model: str = "D435") -> None:
         self.options = model_options(model)
         self.model = canonical_model(model)
-        self.values: dict[tuple[str, str], float] = {}
+        self.values: OptionValues = {}
         self.reset()
 
     def reset(self) -> None:
         """Every option back to its default: what a hardware reset does (measured on the D435)."""
 
-        self.values = {row.key: row.default for row in self.options.rows}
+        self.values = default_values(self.model)
 
     def resolve(self, option: str) -> OptionSpec:
         return self.options.resolve(option)
@@ -280,27 +333,5 @@ class OptionTable:
     def set(self, option: str, value: float) -> float:
         """Validate, snap and write; apply the couplings; return the value now held."""
 
-        row = self.resolve(option)
-        if row.read_only:
-            raise OptionReadOnlyError(f"{self.model} {row.sensor}.{row.name} is read-only")
-        snapped = quantize_checked(f"{row.sensor}.{row.name}", value, row.minimum, row.maximum, row.step)
-        before = self.values[row.key]
-        self.values[row.key] = snapped
-        self._after_write(row, before, snapped)
-        return self.values[row.key]
-
-    def _after_write(self, row: OptionSpec, before: float, after: float) -> None:
-        """Options that change together on the device.
-
-        - D435 ``laser_power`` write -> ``emitter_enabled`` = 1 (measured, fw 5.15.1: "writing laser power
-          re-enables the emitter"; that is why the driver writes ``emitter_enabled`` last).
-        - D435 colour ``enable_auto_exposure`` = 0 written while already 0 -> colour ``exposure`` back to its 166
-          default (measured 2026-11-10, fw 5.15.1 at 1920x1080@15; only the redundant write was observed, so only
-          that is modelled; it is why the driver never re-writes a value the device holds).
-        """
-
-        if self.options.model == "D435":
-            if row.key == ("depth", "laser_power"):
-                self.values[("depth", "emitter_enabled")] = 1.0
-            if row.key == ("color", "enable_auto_exposure") and before == 0.0 and after == 0.0:
-                self.values[("color", "exposure")] = self.options.spec("color", "exposure").default
+        self.values, held = write_option(self.model, self.values, option, value)
+        return held

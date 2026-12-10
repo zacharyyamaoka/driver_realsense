@@ -3,14 +3,14 @@
 Lifted from bam_ws ``intel_rgbd`` (docs/provenance.md). One RGBD sensor contract, two interchangeable backends.
 
 ``RealSenseCamera`` drives a physical Intel RealSense D4xx through
-pyrealsense2; ``RealSenseDigitalTwin`` drives a modeled D435 ISP over a
-rendered scene (MuJoCo by default).  Both accept the same ``RgbdConfig``,
+pyrealsense2; ``FirmwareTwin`` (pass-1 name ``RealSenseDigitalTwin``) copies what runs ON the camera — its option
+table and its onboard ISP loops — over a plugged-in plant (the world; MuJoCo by default, moving to robot_models).  Both accept the same ``RgbdConfig``,
 emit the same ``RgbdFrame``, report actual device state through
 ``read_back()``, and recover through ``hardware_reset()``.
 
-    from driver_realsense import RgbdConfig, RealSenseDigitalTwin
+    from driver_realsense import FirmwareTwin, RgbdConfig
 
-    sensor = RealSenseDigitalTwin()          # or RealSenseCamera()
+    sensor = FirmwareTwin()                  # or RealSenseCamera()
     sensor.start(RgbdConfig().manual().with_color(exposure=80, white_balance_k=3200))
     frame = sensor.capture()                 # frame.rgb, frame.depth_m
     actual = sensor.read_back()              # what the device is really doing
@@ -20,7 +20,7 @@ emit the same ``RgbdFrame``, report actual device state through
 ``RealsenseConfig`` is this driver's config type (the same class as ``RgbdConfig``).
 """
 
-from .driver import DRIVER_METHODS, RealsenseDriver, open_camera
+from .driver import BACKENDS, DRIVER_METHODS, RealsenseDriver, open_camera
 from .options import (
     OptionAmbiguousError,
     OptionError,
@@ -50,10 +50,16 @@ from .records import (
     SensorNotStartedError,
     WorldSnapshot,
 )
-from .twin import RealSenseDigitalTwin, SceneSource, quantize_config
+from .firmware_twin import FirmwareTwin, quantize_config
+from .plant import IdealCameraPlant, Plant, SceneSource
+from .twin import RealSenseDigitalTwin
 from .verify import measure_fps, settle
 
 __all__ = [
+    "BACKENDS",
+    "FirmwareTwin",
+    "IdealCameraPlant",
+    "Plant",
     "DRIVER_METHODS",
     "OptionAmbiguousError",
     "OptionError",
