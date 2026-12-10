@@ -6,8 +6,7 @@ D555 over PoE are both devices this driver claims, and RobotDx keys every device
 - **USB (D4xx):** ``Usb(0x8086, <pid>)`` for each Intel RealSense product id in the vendor's own udev rules
   (``USB_PRODUCT_IDS_SOURCE``). Read from sysfs only: ``idVendor`` / ``idProduct`` / ``serial`` files, never the SDK,
   a ``/dev`` node or a stream. RealSense's own vendor id 0x38E5 (the D500 family over USB; the vendor's rules say it
-  is RealSense-exclusive) is reported too, but cannot be a ``MATCHES`` pattern: robot_msgs ``Usb`` needs a product id
-  and no D500 product id is in the rules (README "Left").
+  is RealSense-exclusive) is claimed whole, ``Usb(0x38E5)`` (any product; robot_msgs >= 0.29 key ``usb:38e5:*``).
 - **Ethernet (D555 PoE):** nothing on the wire names a RealSense without talking to it (librealsense finds a D555
   over DDS multicast, which is active), so a networked camera is *declared*: ``discover(ethernet_hosts=...)`` or
   ``REALSENSE_ETHERNET="host[:port], ..."``. The vendor's active check is ``rs-enumerate-devices --eth-only -s``.
@@ -45,6 +44,8 @@ USB_MODELS = {0x0B07: "D435", 0x0B3A: "D435I", 0x0B5B: "D405", 0x0B5C: "D455"}
 
 MATCHES: tuple[DeviceAddress, ...] = (
     *(Usb(INTEL_VENDOR_ID, product_id) for product_id in REALSENSE_D4XX_PRODUCT_IDS),
+    # WHY the whole vendor: 0x38E5 is RealSense-exclusive (the vendor's udev rules), so any product of it is ours.
+    Usb(REALSENSE_VENDOR_ID),
     # WHY a bare Ethernet(): an IP camera is claimed by declaration (see module doc), so the pattern is any host.
     Ethernet(),
 )

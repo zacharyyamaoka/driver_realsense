@@ -1165,7 +1165,7 @@ wheels = [
 
 [[package]]
 name = "robot-models-lib"
-version = "0.4.0"
+version = "0.5.0"
 source = { editable = "/home/bam/robot_models" }
 dependencies = [
     { name = "numpy" },
@@ -1186,7 +1186,7 @@ provides-extras = ["contact", "test"]
 
 [[package]]
 name = "robot-msgs"
-version = "0.28.0"
+version = "0.29.0"
 source = { editable = "/home/bam/robot_msgs" }
 dependencies = [
     { name = "dataclass-values" },

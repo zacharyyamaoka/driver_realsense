@@ -12,7 +12,7 @@ requires-python = ">=3.12"
 # bam_ws intel_rgbd, whose runtime core was numpy-only too).
 # WHY robot-msgs at runtime (pass 2, 2026-12-10): discovery returns robot_msgs DeviceAddress values (Usb | Ethernet),
 # the one type every driver and RobotDx key devices by. It is numpy + dataclass-values only.
-dependencies = ["numpy>=1.26", "robot-msgs>=0.28.0"]
+dependencies = ["numpy>=1.26", "robot-msgs>=0.29.0"]
 
 [project.optional-dependencies]
 # WHY pinned (PEP 0008 §3): the vendor SDK is a pinned dependency, so a vendor update is a version bump plus the
@@ -23,14 +23,14 @@ real = ["pyrealsense2==2.58.3.10794"]
 sim = ["mujoco>=3.1", "generic-rgbd-camera[mujoco]"]
 dora = ["dora-rs==0.5.0", "pyarrow>=15"]
 # robot_models: the IdealCamera plant (plant.IdealCameraPlant) and the CAMERA_RGBD outside (contract.py).
-robot-models = ["robot-models-lib>=0.4.0"]
+robot-models = ["robot-models-lib>=0.5.0"]
 test = [
     "pytest>=8",
     "pyrealsense2==2.58.3.10794",
     "mujoco>=3.1",
     "imageio>=2.34",
     "generic-rgbd-camera[mujoco]",
-    "robot-models-lib>=0.4.0",
+    "robot-models-lib>=0.5.0",
 ]
 
 [project.scripts]

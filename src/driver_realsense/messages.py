@@ -94,7 +94,7 @@ def from_camera_settings(settings: CameraSettings, base: RgbdConfig) -> RgbdConf
 def to_rgbd_frame(frame: RgbdFrame, *, frame_id: str = "") -> Any:
     """This driver's ``RgbdFrame`` -> robot_models ``RgbdFrame`` (``rgb8`` colour + ``32FC1`` depth, m, 0 = no data)."""
 
-    from robot_models.interfaces import RgbdFrame as ModelsRgbdFrame
+    from robot_msgs.sensor import RgbdFrame as ModelsRgbdFrame  # WHY robot_msgs (0.29): like_keras records and moves only robot_msgs messages; robot_models re-exports it
 
     meta = {"frame_number": str(frame.frame_number)}
     if frame.actual_exposure is not None:

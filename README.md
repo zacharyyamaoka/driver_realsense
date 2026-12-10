@@ -142,8 +142,7 @@ as robotdx builds ontop of that").
 <!-- --8<-- [end:ladder] -->
 
 **Left:** the MuJoCo plant moves to robot_models; a real probe recording (rejects + clamps) for D2; D0/D1 on a
-camera; D555 over Ethernet untested (no device), and RealSense's own vendor id 0x38E5 cannot be a `MATCHES` pattern
-until robot_msgs `Usb` takes a wildcard product id; diagnostics still claims `usb 8086:0b*` while `discover()` is wider;
+camera; D555 over Ethernet untested (no device); diagnostics still claims `usb 8086:0b*` while `discover()` is wider;
 RobotDx reads the device directly (`TODO(robotdx-via-like_keras)`); the Command tab.
 
 ## Docs

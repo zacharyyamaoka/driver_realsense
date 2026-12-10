@@ -41,6 +41,8 @@ def test_matches_are_robot_msgs_addresses_for_every_transport():
     assert all(isinstance(pattern, (Usb, Ethernet)) for pattern in discovery.MATCHES)
     assert Usb(0x8086, 0x0B07) in discovery.MATCHES and Usb(0x8086, 0x0B5B) in discovery.MATCHES
     assert any(isinstance(pattern, Ethernet) for pattern in discovery.MATCHES)  # D555 PoE
+    assert Usb(0x38E5) in discovery.MATCHES  # the RealSense vendor id, any product (robot_msgs 0.29 wildcard)
+    assert any(matches(pattern, Usb(0x38E5, 0x1234)) for pattern in discovery.MATCHES)
 
 
 def test_every_usb_match_is_in_the_vendors_own_udev_rules():
@@ -50,7 +52,9 @@ def test_every_usb_match_is_in_the_vendors_own_udev_rules():
         pytest.skip("librealsense2-udev-rules not installed here")
     text = rules.read_text()
     for pattern in discovery.MATCHES:
-        if isinstance(pattern, Usb):
+        if isinstance(pattern, Usb) and pattern.product_id is None:  # a whole vendor: its id must be in the rules
+            assert f'ATTRS{{idVendor}}=="{pattern.vendor_id:04x}"' in text, hex(pattern.vendor_id)
+        elif isinstance(pattern, Usb):
             assert f'ATTRS{{idProduct}}=="{pattern.product_id:04x}"' in text, hex(pattern.product_id)
 
 
