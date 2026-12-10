@@ -15,24 +15,25 @@ requires-python = ">=3.12"
 # WHY robot-models-lib at runtime (2026-12-10, PEP 0008 the burger): the firmware twin develops what robot_models'
 # camera model sees (PinholeCameraModel + a Scene), and part.py is robot_models' CAMERA_RGBD outside. robot_models'
 # core is numpy + robot_msgs too (its own tests/test_import_direction.py holds that), so this adds no heavy dependency.
-dependencies = ["numpy>=1.26", "robot-msgs>=0.29.0", "robot-models-lib>=0.6.0"]
+dependencies = ["numpy>=1.26", "robot-msgs>=0.29.0", "robot-models-lib>=0.7.0"]
 
 [project.optional-dependencies]
 # WHY pinned (PEP 0008 §3): the vendor SDK is a pinned dependency, so a vendor update is a version bump plus the
 # conformance suite. 2.58.3.10794 is what bam_ws intel_rgbd locked and ran on the rack D435 (fw 5.15.1).
 real = ["pyrealsense2==2.58.3.10794"]
 # WHY robot_models' mujoco extra (PEP 0008): the twin's MuJoCo scene is robot_models' MujocoWorld + MujocoScene
-# (CPU ray casting: no GL, no display); this driver keeps only the packaged sort cell and its clock (mujoco_scene.py).
-sim = ["robot-models-lib[mujoco]>=0.6.0"]
+# (OpenGL when a context exists, e.g. MUJOCO_GL=egl, else a threaded CPU ray cast); this driver keeps only the packaged
+# sort cell and its clock (mujoco_scene.py).
+sim = ["robot-models-lib[mujoco]>=0.7.0"]
 dora = ["dora-rs==0.5.0", "pyarrow>=15"]
 # WHY kept (empty of anything new): robot_models is a runtime dependency since 0.6.0; `--extra robot-models` in older
 # commands keeps working.
-robot-models = ["robot-models-lib>=0.6.0"]
+robot-models = ["robot-models-lib>=0.7.0"]
 test = [
     "pytest>=8",
     "pyrealsense2==2.58.3.10794",
     "imageio>=2.34",
-    "robot-models-lib[mujoco]>=0.6.0",
+    "robot-models-lib[mujoco]>=0.7.0",
 ]
 
 [project.scripts]
@@ -44,7 +45,7 @@ realsense = "driver_realsense"
 [dependency-groups]
 # WHY like_keras in dev only (rung D3, examples/plot_02_like_keras_component.py): the driver never imports it; the
 # example and its test show the part as a like_keras component. Its `robot` extra is what like_keras.part needs.
-dev = ["pytest>=8", "like_keras[robot]", "robot-models-lib[mujoco]>=0.6.0"]
+dev = ["pytest>=8", "like_keras[robot]", "robot-models-lib[mujoco]>=0.7.0"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
 docs = [
     "mkdocs>=1.6,<2",          # 2.0 drops plugins; stay on 1.x until Zensical
@@ -74,5 +75,5 @@ override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/rob
 
 [tool.uv.sources]
 robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "57a8121" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
-robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "88a7931" }  # WHY git: as above (0.6.0: PEP 0008)
+robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "85069a7" }  # WHY git: as above (0.7.0: fast MujocoScene, scaled_to, current looks)
 like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "c0a75ad" }  # WHY git: as above; dev group only

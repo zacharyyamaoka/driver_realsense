@@ -56,6 +56,22 @@ def test_frameset_rate_holds_under_long_manual_exposure(twin):
     assert 24.0 < fps < 36.0
 
 
+def test_frameset_rate_holds_on_a_calibrated_mount_without_opengl():
+    """A twin over a calibration (``model=`` + a ``camera_pose`` mount) keeps 30 fps on the CPU ray cast alone (the
+    sandbox's fallback, and any box with no GL context). Measured before the fix: 18 fps (a mounted scene ray cast on
+    one thread, ~34 ms a 640x480 frame)."""
+
+    from driver_realsense.mujoco_scene import OwnedMujocoScene, optical_pose
+
+    mount = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, -1.5], [0.0, -1.0, 0.0, 0.45], [0.0, 0.0, 0.0, 1.0]])
+    scene = OwnedMujocoScene(camera_pose=optical_pose(mount), backend="raycast")
+    twin = RealSenseDigitalTwin(scene, model=scene.default_camera(640, 480))
+    twin.start(MANUAL)
+    fps = measure_fps(twin, frames=20, warmup=5)
+    twin.stop()
+    assert 24.0 < fps < 36.0, f"configured 30 fps, measured {fps:.1f}"
+
+
 def test_twin_always_reports_actual_exposure_under_ae(twin):
     # Richer than the real firmware (which drops the metadata under AE):
     # the twin's frames always carry the exposure that produced them.

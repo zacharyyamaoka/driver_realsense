@@ -2,8 +2,10 @@
 
 The physics moved to robot_models (docs/peps/0008, Zach, 2026-12-10: "a twin copies software, a model approximates
 physics"): a MuJoCo world is robot_models' :class:`~robot_models.mujoco_world.MujocoWorld`, and what a camera sees in
-it is :class:`~robot_models.mujoco_world.MujocoScene` (CPU ray casting: no GL, no display, runs in the device-free
-sandbox). The firmware twin develops what ``PinholeCameraModel.render(scene, settings)`` returns; it never draws.
+it is :class:`~robot_models.mujoco_world.MujocoScene` (robot_models >= 0.7.0: OpenGL when a context can be made, e.g.
+``MUJOCO_GL=egl``, else a threaded CPU ray cast that needs no GL and runs in the device-free sandbox; both place the
+world before every look). The firmware twin develops what ``PinholeCameraModel.render(scene, settings)`` returns; it
+never draws.
 
 What stays here, because robot_models has no equivalent (each is a few lines):
 
@@ -11,12 +13,13 @@ What stays here, because robot_models has no equivalent (each is a few lines):
 - :class:`OwnedMujocoScene`: a scene over a world the camera owns when nothing else steps it. ``advance_to(t)`` steps
   that world on the twin's frame clock (robot_models' ``MujocoScene`` never steps), ``at(snapshot)`` draws a
   :class:`~driver_realsense.records.WorldSnapshot` on a private copy of the world (never stepping, never touching the
-  live data), ``reset()`` goes back to the boot keyframe;
+  live data), ``reset()`` goes back to the boot keyframe. Placing bodies after a step is robot_models' job since
+  0.7.0 (``MujocoWorld.step`` ends with ``place()``, every look starts with it);
 - a calibrated mount (``camera_pose=``): the optical frame in the world, used instead of the MJCF camera, so the
   calibration owns pose (the intrinsics are the twin's ``model=``, a robot_models ``PinholeCameraModel``);
 - :meth:`OwnedMujocoScene.default_camera`: the pinhole the MJCF camera's ``fovy`` implies, at the OpenCV centre;
-- the scene file's lighting level (:func:`illumination_of`, MJCF ``<custom><numeric name="illumination">``): an unlit
-  ray cast reads each surface's albedo at full light, so a cell says how brightly it is lit.
+- the scene file's lighting level (:func:`illumination_of`, MJCF ``<custom><numeric name="illumination">``): robot_models'
+  scene returns each surface's unlit albedo at full light (both backends), so a cell says how brightly it is lit.
 
 A camera in a world someone else steps (an arm's servo twins on one ``MujocoWorld``) uses robot_models'
 ``MujocoScene(world, camera_name)`` directly: ``FirmwareTwin(scene=MujocoScene(world, "overhead"), model=optics)``.
@@ -25,11 +28,12 @@ A camera in a world someone else steps (an arm's servo twins on one ``MujocoWorl
 from __future__ import annotations
 
 import math
+import os
 from pathlib import Path
 
 import mujoco
 import numpy as np
-from robot_models.mujoco_world import MujocoScene, MujocoWorld
+from robot_models.mujoco_world import SCENE_BACKENDS, MujocoScene, MujocoWorld
 from robot_models.sensors.camera_model import PinholeCameraModel, SceneView
 from robot_msgs.geometry import Pose
 
@@ -50,6 +54,16 @@ def reset_to_keyframe(world: MujocoWorld, data: mujoco.MjData, keyframe: str | N
             mujoco.mj_resetDataKeyframe(world.model, data, key_id)
 
 
+def default_ray_threads() -> int:
+    """robot_models' default ray-cast thread count (the cores this process may run on, at most 8)."""
+
+    try:
+        cores = len(os.sched_getaffinity(0))
+    except AttributeError:  # not Linux
+        cores = os.cpu_count() or 1
+    return max(1, min(8, cores))
+
+
 ILLUMINATION_NUMERIC = "illumination"
 
 
@@ -62,30 +76,27 @@ def illumination_of(world: MujocoWorld) -> float:
     return float(world.model.numeric_data[world.model.numeric_adr[numeric_id]])
 
 
-def place_bodies(world: MujocoWorld, data: mujoco.MjData) -> None:
-    """Positions of bodies, geoms and cameras from ``data.qpos``, without moving the integration state.
-
-    WHY after every step: ``mj_step`` computes positions BEFORE it integrates, so a ray cast straight after a step
-    would show the world one physics step stale; and only ``mj_camlight`` places tracking cameras.
-    """
-
-    mujoco.mj_kinematics(world.model, data)
-    mujoco.mj_camlight(world.model, data)
-
-
 class MountedMujocoScene(MujocoScene):
     """robot_models' ``MujocoScene`` with an optional fixed mount: ``camera_pose`` (the optical frame in the world)
     replaces the MJCF camera; ``None`` uses it. A look with an explicit ``camera_pose`` still wins. The radiance is
-    robot_models' albedo times the scene file's declared illumination (:func:`illumination_of`)."""
+    robot_models' albedo times the scene file's declared illumination (:func:`illumination_of`).
+
+    ``backend`` and ``ray_threads`` are robot_models' (``"auto"``: OpenGL when a context can be made, else the threaded
+    ray cast; ``"raycast"``: exact; ``"opengl"``: refuse without GL)."""
 
     def __init__(self, world: MujocoWorld, camera_name: str = DEFAULT_CAMERA, *, camera_pose: Pose | None = None,
-                 max_depth_m: float = 100.0):
-        if camera_pose is None:
-            super().__init__(world, camera_name, max_depth_m=max_depth_m)
+                 max_depth_m: float = 100.0, backend: str = "auto", ray_threads: int | None = None):
+        has_camera = mujoco.mj_name2id(world.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name) >= 0
+        if camera_pose is None or has_camera:
+            super().__init__(world, camera_name, max_depth_m, backend=backend, ray_threads=ray_threads)
         else:
-            # WHY no MJCF camera needed: a calibrated mount owns the pose, so the scene file may not have the camera.
+            # WHY no MJCF camera needed: a calibrated mount owns the pose, so the scene file may not have the camera
+            # (robot_models' MujocoScene refuses a missing one). The same fields its __init__ sets; its caches are lazy.
+            if backend not in SCENE_BACKENDS:
+                raise ValueError(f"backend must be one of {SCENE_BACKENDS}, got {backend!r}")
             self.world, self.camera_name, self.max_depth_m = world, camera_name, float(max_depth_m)
-            self.camera_id = mujoco.mj_name2id(world.model, mujoco.mjtObj.mjOBJ_CAMERA, camera_name)
+            self.backend, self.camera_id = backend, -1
+            self.ray_threads = int(ray_threads) if ray_threads is not None else default_ray_threads()
         self.mount = camera_pose
         self.illumination = illumination_of(world)
 
@@ -105,20 +116,21 @@ class OwnedMujocoScene(MountedMujocoScene):
     """
 
     def __init__(self, model_path: str | Path = DEFAULT_SCENE_PATH, *, camera: str = DEFAULT_CAMERA,
-                 keyframe: str | None = DEFAULT_KEYFRAME, camera_pose: Pose | None = None):
+                 keyframe: str | None = DEFAULT_KEYFRAME, camera_pose: Pose | None = None, backend: str = "auto",
+                 ray_threads: int | None = None):
         self.model_path = Path(model_path).resolve()
         self.keyframe = keyframe
-        super().__init__(MujocoWorld.from_path(self.model_path), camera, camera_pose=camera_pose)
-        self._snapshot_world: MujocoWorld | None = None
+        super().__init__(MujocoWorld.from_path(self.model_path), camera, camera_pose=camera_pose, backend=backend,
+                         ray_threads=ray_threads)
+        self._snapshot_scene: MountedMujocoScene | None = None
         self.reset()
 
     # ---- the world's own clock
     def advance_to(self, time_s: float) -> None:
-        """Step the owned world until its clock reaches ``time_s`` (whole physics steps), then place the bodies."""
+        """Step the owned world until its clock reaches ``time_s`` (whole physics steps; each ends placed)."""
 
         while self.world.time_s < time_s:
             self.world.step()
-        place_bodies(self.world, self.world.data)
 
     def reset(self) -> None:
         """The world back to its boot state (the camera's hardware reset in a world it owns)."""
@@ -138,13 +150,15 @@ class OwnedMujocoScene(MountedMujocoScene):
         model = self.world.model
         if snapshot.qpos.shape != (model.nq,):
             raise ValueError(f"snapshot qpos has shape {snapshot.qpos.shape}; the scene's model has nq={model.nq}")
-        if self._snapshot_world is None:
-            self._snapshot_world = MujocoWorld(model)
-        private = self._snapshot_world
+        if self._snapshot_scene is None:
+            # WHY one, kept: a new scene per snapshot frame would make a new OpenGL context and new ray caches.
+            self._snapshot_scene = MountedMujocoScene(MujocoWorld(model), self.camera_name, camera_pose=self.mount,
+                                                      max_depth_m=self.max_depth_m, backend=self.backend,
+                                                      ray_threads=self.ray_threads)
+        private = self._snapshot_scene.world
         reset_to_keyframe(private, private.data, self.keyframe)
-        private.data.qpos[:] = snapshot.qpos
-        place_bodies(private, private.data)
-        return MountedMujocoScene(private, self.camera_name, camera_pose=self.mount, max_depth_m=self.max_depth_m)
+        private.data.qpos[:] = snapshot.qpos  # the look places the bodies (robot_models' MujocoScene.look)
+        return self._snapshot_scene
 
     # ---- the MJCF camera's lens
     def default_camera(self, width: int, height: int, **others) -> PinholeCameraModel:
@@ -162,7 +176,11 @@ class OwnedMujocoScene(MountedMujocoScene):
                                   cx=(width - 1) / 2.0, cy=(height - 1) / 2.0, **others)
 
     def close(self) -> None:
-        """Nothing to release (no GL context); kept so callers written for the renderer keep working."""
+        """Free the OpenGL renderers of the live and the snapshot scene (the ray cast holds nothing to free)."""
+
+        if self._snapshot_scene is not None:
+            self._snapshot_scene.close()
+        super().close()
 
 
 def optical_pose(transform: np.ndarray) -> Pose:
@@ -172,4 +190,4 @@ def optical_pose(transform: np.ndarray) -> Pose:
 
 
 __all__ = ["DEFAULT_CAMERA", "DEFAULT_KEYFRAME", "DEFAULT_SCENE_PATH", "MountedMujocoScene", "OwnedMujocoScene",
-           "illumination_of", "optical_pose", "place_bodies", "reset_to_keyframe"]
+           "illumination_of", "optical_pose", "reset_to_keyframe"]

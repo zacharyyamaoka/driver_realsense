@@ -6,9 +6,10 @@ tests/test_h3_robot_description_cameras.py.
 What is pinned here (every new API is reached inside its test, so one missing piece fails one test):
 
 * 7: ``RgbdConfig().manual()`` over a 1920x1080 calibration (a robot_models ``PinholeCameraModel`` passed as the
-  twin's ``model=``) refuses with a ``ValueError`` that names ``ColorConfig`` and the model's 1920x1080: the twin never
-  rescales a calibration behind the caller's back. A ``ColorConfig`` that matches the model streams with the model's
-  K (control).
+  twin's ``model=``) refuses with a ``ValueError`` that names ``ColorConfig`` and the model's 1920x1080 (640x480 is
+  another aspect ratio). A same-aspect ``ColorConfig`` (1280x720, 640x360) streams a scaled readout: the reported K IS
+  ``calibration.scaled_to(W, H)`` and the scene draws it (pixel truth). A ``ColorConfig`` that matches the model
+  streams with the model's K (control).
 * 8: two ``WorldSnapshot`` values at one time with different joint vectors are different worlds:
   unequal, and two keys in a set/dict. Equal (time, qpos) snapshots stay equal and hash equal.
 * 9: ``Intrinsics.from_realsense`` with an int-valued ``model`` stores
@@ -26,7 +27,8 @@ What is pinned here (every new API is reached inside its test, so one missing pi
   1e-5 m gate. Measured on the OpenGL path (MuJoCo 3.11, RTX 4080 SUPER, 2026-10-03): 16 of 36
   poses broke it where two geoms interpenetrate and the fovy frustum and the focal-pixel frustum
   picked different winners. Since 2026-12-10 the scene is ray cast through the K it reports, so the
-  gate is held against an oracle that casts the same pixel-centre rays itself (tests/_ray_oracle.py).
+  gate is held on ``backend="raycast"`` against an oracle that casts the same pixel-centre rays itself
+  (tests/_ray_oracle.py), and both backends against MuJoCo's own rasteriser (tests/_gl_oracle.py, skipped without GL).
 
 Ported 2026-12-10 to robot_models' physics (docs/peps/0008): the scene is robot_models' ``MujocoScene`` behind
 ``OwnedMujocoScene``; the old OpenGL pose renderer from bam_ws, the previous ruler, is gone with its dependency.
@@ -55,6 +57,7 @@ from driver_realsense import Intrinsics, RealSenseDigitalTwin, RgbdConfig, World
 from driver_realsense.mujoco_scene import DEFAULT_SCENE_PATH, OwnedMujocoScene, optical_pose
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _gl_oracle as gl_oracle  # noqa: E402
 import _ray_oracle as oracle  # noqa: E402
 
 WIDTH, HEIGHT = 640, 480
@@ -183,14 +186,67 @@ def depth_disagreement(depth, reference_depth) -> dict:
 # ========================================================== item 7: colour size vs the model
 
 
+def assert_is_a_scaled_readout(calibration, intrinsics) -> None:
+    """``intrinsics`` must equal ``calibration.scaled_to(W, H)`` (robot_models 0.7.0: focal lengths scale with the frame,
+    the principal point about the frame's outer pixel edges). The unscaled K and a naive ``c * s`` centre (half a
+    pixel off per scale step) are not."""
+
+    width, height = int(intrinsics.width), int(intrinsics.height)
+    expected = calibration.scaled_to(width, height)
+    reported = (intrinsics.fx, intrinsics.fy, intrinsics.ppx, intrinsics.ppy)
+    np.testing.assert_allclose(
+        reported, (expected.fx, expected.fy, expected.cx, expected.cy), rtol=0, atol=1e-9,
+        err_msg=f"reported K is not PinholeCameraModel.scaled_to({width}, {height})",
+    )
+    # Ruler self-check: the naive centre this helper exists to refuse really differs from the right one.
+    naive_cx = calibration.cx * width / calibration.width
+    assert abs(naive_cx - expected.cx) > 0.1, "this size cannot tell a naive c * s centre from the right one"
+
+
+@pytest.mark.parametrize("width, height", [(1280, 720), (640, 360)])
+def test_h3_item7_a_same_aspect_colour_stream_is_a_scaled_readout_of_the_1080p_calibration(tmp_path, width, height):
+    """A ``ColorConfig`` at a resize of the calibration's frame (the D435 colour modes 1280x720 and 640x360 of a
+    1920x1080 calibration) streams: the reported K IS ``calibration.scaled_to(W, H)``, and the scene draws that K
+    from the calibration's own mount (pixel truth against the ray oracle). Restored 2026-12-10 with robot_models
+    0.7.0's ``PinholeCameraModel.scaled_to``; robot_models 0.6.0 had no scaled readout, so the twin refused.
+    """
+
+    cell_path = write_cell(tmp_path, BAKED_CELL_XML)
+    calibration = d435_1080p_camera_model()
+    # WHY the ray cast: pixel truth here is exact; fx != fy by 0.04 px would allow OpenGL under auto.
+    scene = OwnedMujocoScene(cell_path, keyframe=None, camera_pose=optical_pose(MOUNT), backend="raycast")
+    twin = RealSenseDigitalTwin(scene, model=calibration, seed=3)
+    twin.start(RgbdConfig().manual().with_color(width=width, height=height))
+
+    reported = twin.description.color_intrinsics
+    assert (reported.width, reported.height) == (width, height), reported
+    assert_is_a_scaled_readout(calibration, reported)
+    drawn = twin.optics(width, height)
+    assert (drawn.fx, drawn.fy, drawn.cx, drawn.cy) == (reported.fx, reported.fy, reported.ppx, reported.ppy)
+    assert drawn.exposure_response == calibration.exposure_response and drawn.distortion == calibration.distortion
+
+    snapshot = WorldSnapshot(time_s=0.1, qpos=np.zeros(scene.world.model.nq))
+    frame = twin.capture_snapshot(snapshot)
+    assert frame.rgb.shape == (height, width, 3) and frame.depth_m.shape == (height, width)
+
+    # Pixel truth: the scene draws the K it reports, from the calibration's own mount.
+    view = scene.at(snapshot).look(drawn)
+    reference = oracle.view(cell_path, qpos=snapshot.qpos, mount=MOUNT, width=width, height=height,
+                            fx=reported.fx, fy=reported.fy, cx=reported.ppx, cy=reported.ppy)
+    report = depth_disagreement(view.depth_m, reference.depth_m)
+    assert report["max_m"] <= DEPTH_TRUTH_TOLERANCE_M, f"the scene does not draw the K it reports: {report}"
+    twin.stop()
+
+
 def test_h3_item7_manual_config_on_a_1080p_model_streams_a_scaled_readout_or_names_colour_config(
     tmp_path,
 ):
     """The README example: ``twin.start(RgbdConfig().manual())`` over a calibrated model.
 
-    The refusal must say the ``ColorConfig`` has to match the model, and name the model's size. A "works" that reports
-    the 1080p K at 640x480 is not a fix. (WHY only the refusal since 2026-12-10: robot_models' ``PinholeCameraModel``
-    has no scaled readout, and the twin never rescales a calibration silently.)
+    640x480 is not a resize of 1920x1080 (4:3 vs 16:9; the real D435 crops for it, and robot_models' ``scaled_to`` is
+    a resize), so the twin refuses: the refusal must say the ``ColorConfig`` has to match the model, and name the
+    model's size. A "works" that reports the 1080p K at 640x480 is not a fix. A same-aspect size streams a scaled
+    readout (the test above).
     """
 
     cell_path = write_cell(tmp_path, BAKED_CELL_XML)
@@ -455,11 +511,14 @@ def test_h3_item11_scene_path_is_resolved_at_construction(tmp_path, monkeypatch,
 CAROUSEL_POSES_RAD = tuple(index * math.radians(10.0) for index in range(36))
 
 
-def fovy_scene_and_its_reported_lens():
+def fovy_scene_and_its_reported_lens(backend: str = "raycast"):
     """The packaged sort cell's fovy camera, the pinhole it reports and the camera's optical mount at boot (a
-    targetbody camera on a fixed target: the mount does not move with the carousel)."""
+    targetbody camera on a fixed target: the mount does not move with the carousel).
 
-    scene = OwnedMujocoScene()
+    WHY the ray cast by default: the 1e-5 m gate is per pixel and exact; the OpenGL backend is held to MuJoCo's own
+    renderer at the rasteriser's gates (test_h3_item13_the_carousel_sweep_matches_mujocos_own_renderer)."""
+
+    scene = OwnedMujocoScene(backend=backend)
     lens = scene.default_camera(WIDTH, HEIGHT)
     data = oracle.placed(oracle.load(DEFAULT_SCENE_PATH), None, "spinning")
     mount = oracle.camera_mount(scene.world.model, data, "rgbd")
@@ -495,3 +554,26 @@ def test_h3_item13_fovy_depth_parity_holds_at_every_carousel_pose():
         f"fovy-path depth parity breaks the {FOVY_DEPTH_PARITY_GATE_M:g} m gate at "
         f"{len(over_gate)}/{len(per_pose_max_m)} poses (deg: max m): {over_gate}"
     )
+
+
+@pytest.mark.parametrize("backend", ["raycast", "auto"])
+def test_h3_item13_the_carousel_sweep_matches_mujocos_own_renderer(backend):
+    """The second ruler (tests/_gl_oracle.py, MuJoCo's rasteriser from the MJCF camera) at every carousel pose, for
+    the exact ray cast and for ``auto`` (OpenGL where a context exists: the twin's fast path). It shares no code with
+    the ray oracle above, so a pinhole convention both ray casts get wrong the same way cannot pass both."""
+
+    why_not = gl_oracle.available()
+    if why_not is not None:
+        pytest.skip(f"no OpenGL context for MuJoCo's renderer: {why_not}")
+    scene, lens, _ = fovy_scene_and_its_reported_lens(backend)
+    boot_qpos = scene.world.data.qpos.copy()
+    failing = {}
+    for angle_rad in CAROUSEL_POSES_RAD:
+        qpos = boot_qpos.copy()
+        qpos[0] = angle_rad
+        view = scene.at(WorldSnapshot(time_s=0.0, qpos=qpos)).look(lens)
+        reference = gl_oracle.view(DEFAULT_SCENE_PATH, width=WIDTH, height=HEIGHT, qpos=qpos, keyframe="spinning")
+        report = gl_oracle.agreement(view.radiance, view.depth_m, reference)
+        if not gl_oracle.within_gates(report):
+            failing[round(math.degrees(angle_rad))] = report
+    assert not failing, f"{backend}: {len(failing)}/{len(CAROUSEL_POSES_RAD)} poses disagree with MuJoCo's renderer: {failing}"

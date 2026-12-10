@@ -1,10 +1,17 @@
-import pytest
+import os
 
-import sys
-from pathlib import Path
+# WHY before anything imports mujoco: EGL gives robot_models' MujocoScene an OpenGL context with no display (the GPU
+# outside the sandbox, Mesa's software renderer inside it), so the twin's default scene takes its fast path and
+# tests/_gl_oracle.py (MuJoCo's own renderer, the second ruler) can run. A caller-set MUJOCO_GL still wins.
+os.environ.setdefault("MUJOCO_GL", "egl")
 
-from driver_realsense import RealSenseCamera, RealSenseDigitalTwin
-from driver_realsense.mujoco_scene import OwnedMujocoScene
+import pytest  # noqa: E402
+
+import sys  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from driver_realsense import RealSenseCamera, RealSenseDigitalTwin  # noqa: E402
+from driver_realsense.mujoco_scene import OwnedMujocoScene  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _real_gate import DEVICE_SERIALS, SKIP_REASON  # noqa: E402

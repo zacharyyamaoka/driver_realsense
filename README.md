@@ -65,7 +65,9 @@ frame (480, 640, 3) float32 luma 0.34
   distortion, exposure response; default the scene's own lens at the D435's response), `scene` a robot_models `Scene`
   (`IdealScene`, or `MujocoScene` over a shared `MujocoWorld`; default the packaged sort cell,
   `mujoco_scene.OwnedMujocoScene`). Each frame is `model.render(scene, settings)` at the firmware's exposure and gain,
-  then the ISP. `model="D435"` (a word) is still read as the product.
+  then the ISP. `model="D435"` (a word) is still read as the product. A calibration streams at its own size or at a
+  resize of its frame (same aspect: 1280x720 / 640x360 of a 1920x1080 K), as robot_models' `scaled_to` readout; any
+  other size is refused, naming the `ColorConfig` to set.
 - The `CAMERA_RGBD` outside (`part.py`, `RealSenseCameraPart`, robot_models `PartBase`) over any backend: what
   like_keras wraps (`like_keras.part.part_component`) and what robot_models' conformance suite and shared driver
   rulers judge (`tests/test_driver_rulers.py`).
@@ -97,8 +99,9 @@ frame (480, 640, 3) float32 luma 0.34
   `mujoco_world`). This driver keeps only the sort cell file, its owned clock and a calibrated mount.
 - Which part a camera is, its datasheet specs: robotparts `parts/realsense-*` (this driver never imports robotparts).
 - Point clouds, filters, multi-camera sync, IMU streams.
-- Physics: ray casting, lighting, a shaded or OpenGL render: robot_models (`MujocoScene` is unlit albedo, CPU ray
-  cast; a shaded backend is robot_models' later work, behind the same `Scene`).
+- Physics: ray casting, OpenGL, lighting: robot_models (`MujocoScene` >= 0.7.0 is unlit albedo, drawn by OpenGL when
+  a context can be made, e.g. `MUJOCO_GL=egl`, else by a threaded CPU ray cast; `backend=` picks one; a shaded render
+  is robot_models' later work, behind the same `Scene`).
 <!-- --8<-- [end:scope] -->
 
 ## API
@@ -151,9 +154,16 @@ as robotdx builds ontop of that").
 | D4 RobotDx | plug it in and every tab fills: State, Config, Log, Utilities (+ a Command tab) | the RobotDx page | plugin records parse with io-diagnostics' contract and its loader accepts `robotdx/intel_rgbd.toml` (fixtures); io-diagnostics plugins.d runs it since ba04407; not seen live (no RealSense on this machine); Config / Command tabs not wired |
 <!-- --8<-- [end:ladder] -->
 
-**Left:** a real probe recording (rejects + clamps) for D2; D0/D1/D3 on a camera; the twin's frame rate in the
-CPU-only sandbox (robot_models' ray-cast `MujocoScene` at 640x480 holds ~10 fps, so the two 30 fps pacing tests fail
-there); the ray-cast scene is unlit albedo, not a shaded render; D555 over Ethernet untested (no device); diagnostics still claims `usb 8086:0b*` while `discover()` is wider;
+**Twin frame rate (robot_models 0.7.0, 2026-12-10):** the 30 fps pacing tests pass on the GPU (OpenGL scene ~3.5 ms
+a 640x480 frame, twin 30.0 fps) and in the device-free sandbox on the CPU ray cast alone (~9-10 ms a frame, twin
+28-30 fps), also over a calibrated mount (was 18 fps: one ray-cast thread). They are wall-clock tests: with the
+machine at a load average of ~16-30 they still miss (10-20 fps measured), and the ISP (`isp.develop_color`, ~30 ms a
+frame under that load) is then the larger cost, not the scene. The scene tests have two rulers again: the ray oracle
+(exact, per pixel) and MuJoCo's own renderer (`tests/_gl_oracle.py`, both backends, skipped without GL).
+
+**Left:** a real probe recording (rejects + clamps) for D2; D0/D1/D3 on a camera; the scene is unlit albedo, not a
+shaded render; a 640x480 stream over a 16:9 calibration is refused (the real D435 crops; robot_models' `scaled_to`
+only resizes); D555 over Ethernet untested (no device); diagnostics still claims `usb 8086:0b*` while `discover()` is wider;
 RobotDx reads the device directly (`TODO(robotdx-via-like_keras)`); the Command tab.
 
 ## Docs

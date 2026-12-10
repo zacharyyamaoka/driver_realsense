@@ -8,6 +8,9 @@ casting) behind :class:`driver_realsense.mujoco_scene.OwnedMujocoScene`, the cal
 ``PinholeCameraModel`` (K) plus the scene's ``camera_pose`` (the optical mount). The ruler was bam_ws
 the shared OpenGL ``PoseRenderer`` from bam_ws; it is now ``tests/_ray_oracle.py``, which shares no code with the scene
 (see its docstring). Every gate below kept its number; "RGB within 1 LSB" is now on the scene's linear radiance x 255.
+Since robot_models 0.7.0 (OpenGL or a threaded ray cast) a second, independent ruler is back: ``tests/_gl_oracle.py``,
+MuJoCo's own rasteriser from the MJCF camera, held to statistical gates on both backends (exact per-pixel gates stay
+on ``backend="raycast"``).
 
 What is pinned here (the API is reached inside each test, so one missing piece fails one test):
 
@@ -52,6 +55,7 @@ from driver_realsense import Intrinsics, RgbdConfig, SensorNotStartedError
 from driver_realsense.mujoco_scene import DEFAULT_SCENE_PATH, OwnedMujocoScene, optical_pose
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import _gl_oracle as gl_oracle  # noqa: E402
 import _ray_oracle as oracle  # noqa: E402
 
 # The world owner's own handle on MuJoCo stepping, bound before any test patches the module attributes to raise: the
@@ -319,15 +323,25 @@ def test_scene_casts_one_ray_per_pixel_centre(scene, monkeypatch):
 
     lens = camera_model()
     expected = oracle.world_directions(
-        oracle.pixel_rays(WIDTH, HEIGHT, lens.fx, lens.fy, lens.cx, lens.cy), MOUNT).ravel()
+        oracle.pixel_rays(WIDTH, HEIGHT, lens.fx, lens.fy, lens.cx, lens.cy), MOUNT)
     recorder = RayCastRecorder(monkeypatch)
     scene.at(WorldSnapshot(time_s=0.0, qpos=np.array([0.3]))).look(lens)
+    first_look_calls = len(recorder.calls)
     scene.advance_to(0.05)
     scene.look(lens)
-    assert [count for count, _, _ in recorder.calls] == [WIDTH * HEIGHT, WIDTH * HEIGHT], recorder.calls
-    for _, origin, directions in recorder.calls:
-        np.testing.assert_allclose(origin, MOUNT[:3, 3], rtol=0, atol=1e-12)
-        np.testing.assert_allclose(directions, expected, rtol=0, atol=1e-9)
+    # WHY per look, in chunks: robot_models 0.7.0 splits a look's rays across threads (one mj_multiRay per chunk, in
+    # any order); the question is unchanged: together a look's chunks cast every pixel-centre ray exactly once.
+    for label, calls in (("snapshot look", recorder.calls[:first_look_calls]),
+                         ("paced look", recorder.calls[first_look_calls:])):
+        cast = np.zeros(WIDTH * HEIGHT, dtype=int)
+        for count, origin, directions in calls:
+            np.testing.assert_allclose(origin, MOUNT[:3, 3], rtol=0, atol=1e-12)
+            chunk = directions.reshape(count, 3)
+            start = int(np.argmin(np.linalg.norm(expected - chunk[0], axis=1)))
+            np.testing.assert_allclose(chunk, expected[start:start + count], rtol=0, atol=1e-9,
+                                       err_msg=f"{label}: a chunk's rays are not a run of pixel-centre rays")
+            cast[start:start + count] += 1
+        assert calls and np.all(cast == 1), f"{label}: pixels cast other than once: {np.bincount(cast)}"
 
 
 def test_default_scene_reports_the_intrinsics_it_renders():
@@ -337,7 +351,9 @@ def test_default_scene_reports_the_intrinsics_it_renders():
     within 1 LSB and its depth within 1e-5 m (the gate the GL path needed; a ray cast of the same rays meets it).
     """
 
-    default_scene = OwnedMujocoScene()
+    # WHY the ray cast: this gate is per pixel and exact; the OpenGL backend (float32 depth, faceted curves) is held to
+    # its own gates against MuJoCo's renderer in test_default_scene_matches_mujocos_own_renderer.
+    default_scene = OwnedMujocoScene(backend="raycast")
     try:
         lens = default_scene.default_camera(WIDTH, HEIGHT)
         focal_px = (HEIGHT / 2.0) / math.tan(math.radians(42.0) / 2.0)  # sort_cell.xml: fovy="42"
@@ -351,6 +367,66 @@ def test_default_scene_reports_the_intrinsics_it_renders():
         assert_parity(view, reference, "default scene", depth_tolerance_m=1e-5)
     finally:
         default_scene.close()
+
+
+# ------------------------------------------------------- (1b) a second ruler: MuJoCo's own renderer, and speed
+
+
+@pytest.mark.parametrize("backend", ["raycast", "auto"])
+def test_default_scene_matches_mujocos_own_renderer(backend):
+    """The independent ruler (tests/_gl_oracle.py): MuJoCo's rasteriser, from the MJCF camera, must draw what the
+    scene draws through the lens it reports, on both backends: the exact ray cast and ``auto`` (OpenGL when a context
+    can be made: the twin's fast path). Ruler self-check: a lens a tenth of a pixel off fails the same gates.
+    """
+
+    why_not = gl_oracle.available()
+    if why_not is not None:
+        pytest.skip(f"no OpenGL context for MuJoCo's renderer: {why_not}")
+    scene = OwnedMujocoScene(backend=backend)
+    try:
+        lens = scene.default_camera(WIDTH, HEIGHT)
+        view = scene.look(lens)
+        if backend == "auto":
+            assert scene.last_backend == "opengl", f"auto did not take OpenGL: {scene.opengl_error}"
+        reference = gl_oracle.view(DEFAULT_SCENE_PATH, width=WIDTH, height=HEIGHT,
+                                   qpos=scene.world.data.qpos.copy(), keyframe="spinning")
+        report = gl_oracle.agreement(view.radiance, view.depth_m, reference)
+        assert gl_oracle.within_gates(report), f"{backend}: the scene and MuJoCo's renderer disagree: {report}"
+
+        shifted = scene.look(PinholeCameraModel(width=WIDTH, height=HEIGHT, fx=lens.fx, fy=lens.fy,
+                                                cx=lens.cx + 0.1, cy=lens.cy))
+        shifted_report = gl_oracle.agreement(shifted.radiance, shifted.depth_m, reference)
+        assert not gl_oracle.within_gates(shifted_report), f"a 0.1 px principal-point slip passes: {shifted_report}"
+    finally:
+        scene.close()
+
+
+def test_a_mounted_scene_is_robot_models_fast_scene(cell_path):
+    """A calibrated mount (``camera_pose=``) gets robot_models' backends and ray threads like any ``MujocoScene``, and
+    so does its snapshot scene, which is made once (WHY: a new scene per snapshot frame would make a new OpenGL
+    context and new ray caches every frame).
+
+    Before (robot_models 0.6.0 API): a mounted scene skipped ``MujocoScene.__init__``, so it ray cast on one thread
+    (~34 ms a 640x480 frame in the sandbox: 18 fps on a 30 fps stream).
+    """
+
+    from robot_models.mujoco_world import MujocoScene, MujocoWorld
+
+    from driver_realsense import WorldSnapshot
+
+    stock = MujocoScene(MujocoWorld.from_path(cell_path), "rgbd")
+    mounted = OwnedMujocoScene(cell_path, keyframe="released", camera_pose=optical_pose(MOUNT))
+    assert (mounted.backend, mounted.ray_threads) == ("auto", stock.ray_threads)
+
+    chosen = OwnedMujocoScene(cell_path, keyframe="released", camera_pose=optical_pose(MOUNT), backend="raycast",
+                              ray_threads=3)
+    assert (chosen.backend, chosen.ray_threads) == ("raycast", 3)
+    snapshot_scene = chosen.at(WorldSnapshot(time_s=0.0, qpos=np.array([0.3])))
+    assert (snapshot_scene.backend, snapshot_scene.ray_threads) == ("raycast", 3)
+    assert chosen.at(WorldSnapshot(time_s=0.1, qpos=np.array([0.4]))) is snapshot_scene
+    for built in (stock, mounted, chosen):
+        built.close()
+
 
 # --------------------------------------------------------------------------- Intrinsics (additive)
 

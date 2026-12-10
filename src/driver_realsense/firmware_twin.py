@@ -486,18 +486,23 @@ class FirmwareTwin:
     def optics(self, width: int, height: int) -> PinholeCameraModel:
         """The pinhole a ``width`` x ``height`` colour stream is drawn through.
 
-        A ``model=`` given at construction must be that size: the twin never rescales a calibration behind the
-        caller's back, it refuses and names what to set.
+        A ``model=`` given at construction is drawn at its own size, or read out at a resize of its frame (same aspect
+        ratio, e.g. 1280x720 or 640x360 of a 1920x1080 calibration) through robot_models' ``scaled_to``, the K a
+        scaled colour mode reports. Any other size is refused, naming what to set: the twin never invents a crop.
         """
 
         if self.camera_model is not None:
             given = self.camera_model
-            if (given.width, given.height) != (width, height):
-                raise ValueError(
-                    f"the camera model is calibrated for {given.width}x{given.height}; the ColorConfig asks for "
-                    f"{width}x{height}. Set ColorConfig(width={given.width}, height={given.height}) to match the "
-                    f"model, or pass a model at {width}x{height}")
-            return given
+            if (given.width, given.height) == (width, height):
+                return given
+            # WHY only a pure resize (2026-12-10, robot_models 0.7.0 scaled_to): the real D435 crops for an aspect
+            # change (1080p -> 640x480), and scaled_to is a resize; an anisotropic K would be one no camera reports.
+            if width * given.height == height * given.width:
+                return given.scaled_to(width, height)
+            raise ValueError(
+                f"the camera model is calibrated for {given.width}x{given.height}; the ColorConfig asks for "
+                f"{width}x{height}, another aspect ratio. Set ColorConfig(width={given.width}, "
+                f"height={given.height}) to match the model (or a resize of it), or pass a model at {width}x{height}")
         own_lens = getattr(self.scene, "default_camera", None)
         if callable(own_lens):
             return own_lens(width, height, exposure_response=D435_EXPOSURE_RESPONSE)
