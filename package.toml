@@ -8,7 +8,7 @@ languages = ["python"]
 
 [links]
 github = "https://github.com/zacharyyamaoka/driver-realsense"
-docs = "https://driver-realsense.zacharyyamaoka.com/"
+docs = "https://zacharyyamaoka.github.io/driver_realsense/"
 
 # One entry per thing this package stands on. kind = "stock" (off the shelf) or "ours" (one of Zach's packages: its name
 # must be that package's package.toml name, so the graph links both ways). `for` = what it is used for, one phrase.

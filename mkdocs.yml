@@ -1,8 +1,8 @@
 # WHY MkDocs Material (Zach, 2026-12-10): the generic look every package shares; move to Zensical (reads this file)
 # once it is out of beta and runs plugins (mkdocs-gallery). Tabs = the four kinds of docs (Diátaxis) + the gallery.
 site_name: driver-realsense
-site_url: https://driver-realsense.zacharyyamaoka.com/
-repo_url: https://github.com/zacharyyamaoka/driver-realsense
+site_url: https://zacharyyamaoka.github.io/driver_realsense/
+repo_url: https://github.com/zacharyyamaoka/driver_realsense
 edit_uri: edit/main/docs/
 theme:
   name: material
