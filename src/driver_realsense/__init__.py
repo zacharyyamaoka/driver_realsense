@@ -20,6 +20,8 @@ emit the same ``RgbdFrame``, report actual device state through
 ``RealsenseConfig`` is this driver's config type (the same class as ``RgbdConfig``).
 """
 
+from . import discovery, messages
+from .discovery import MATCHES, discover
 from .driver import BACKENDS, DRIVER_METHODS, RealsenseDriver, open_camera
 from .options import (
     OptionAmbiguousError,
@@ -57,6 +59,10 @@ from .verify import measure_fps, settle
 
 __all__ = [
     "BACKENDS",
+    "MATCHES",
+    "discover",
+    "discovery",
+    "messages",
     "FirmwareTwin",
     "IdealCameraPlant",
     "Plant",
