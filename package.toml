@@ -1,0 +1,43 @@
+# What this package says about itself, for hubs and for tools/package_graph.py (schema package/1).
+# WHY one file of facts about itself only (Zach, 2026-11-24, decentralized self-description): a hub that lists packages
+# reads these; "Used by" is never written here, it is the reverse of other packages' built_on.
+schema = "package/1"
+name = "driver-realsense"
+one_line = "RealsenseConfig in → aligned RGB + metric depth frames out, from a real Intel RealSense D4xx or its digital twin"
+languages = ["python"]
+
+[links]
+github = "https://github.com/zacharyyamaoka/driver-realsense"
+docs = "https://zacharyyamaoka.github.io/driver-realsense/"
+
+# One entry per thing this package stands on. kind = "stock" (off the shelf) or "ours" (one of Zach's packages: its name
+# must be that package's package.toml name, so the graph links both ways). `for` = what it is used for, one phrase.
+# [[built_on]]
+# name = "pillow"
+# url = "https://python-pillow.org/"
+# kind = "stock"
+# for = "compositing marks into images"
+
+[[built_on]]
+name = "pyrealsense2"
+url = "https://github.com/IntelRealSense/librealsense"
+kind = "stock"
+for = "the real camera (pinned 2.58.3.10794)"
+
+[[built_on]]
+name = "mujoco"
+url = "https://mujoco.org/"
+kind = "stock"
+for = "rendering the twin's scene"
+
+[[built_on]]
+name = "dora-rs"
+url = "https://dora-rs.ai/"
+kind = "stock"
+for = "the always-on network node (0.5.0)"
+
+[[built_on]]
+name = "numpy"
+url = "https://numpy.org/"
+kind = "stock"
+for = "frames and the ISP model"

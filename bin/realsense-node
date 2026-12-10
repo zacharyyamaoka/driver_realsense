@@ -1,0 +1,4 @@
+#!/bin/sh
+# WHY a wrapper: dora 0.5.0 resolves a node's `path` through symlinks, so a venv's bin/python would start the base
+# interpreter outside the venv; `exec` keeps one process, so a stop reaches the Python that holds the camera.
+cd /home/bam/driver_realsense && exec "${REALSENSE_VENV:-/home/bam/driver_realsense/.venv}/bin/python" -m driver_realsense.dora_node "$@"

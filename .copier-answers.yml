@@ -1,0 +1,14 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: d156b76
+_src_path: /home/bam/package_template
+author: Zach Yamaoka
+languages:
+- python
+module: driver_realsense
+name: driver-realsense
+one_line: RealsenseConfig in → aligned RGB + metric depth frames out, from a real
+    Intel RealSense D4xx or its digital twin
+owner: zacharyyamaoka
+summary: 'The Intel RealSense RGBD driver: a real pyrealsense2 backend and a MuJoCo
+    digital twin behind one API, with a generic option table (conf_get / conf_set)
+    that accepts, rejects and quantizes like librealsense, and a dora-rs wrapper.'

@@ -1,0 +1,60 @@
+# WHY MkDocs Material (Zach, 2026-12-10): the generic look every package shares; move to Zensical (reads this file)
+# once it is out of beta and runs plugins (mkdocs-gallery). Tabs = the four kinds of docs (Diátaxis) + the gallery.
+site_name: driver-realsense
+site_url: https://zacharyyamaoka.github.io/driver-realsense/
+repo_url: https://github.com/zacharyyamaoka/driver-realsense
+edit_uri: edit/main/docs/
+theme:
+  name: material
+  features: [navigation.tabs, navigation.sections, navigation.top, navigation.indexes, content.code.copy, search.suggest]
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle: {icon: material/brightness-7, name: Dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle: {icon: material/brightness-4, name: Light mode}
+nav:
+  - Home: index.md
+  - Tutorial: tutorial/index.md
+  - Gallery: gallery/
+  - How-to: how-to/index.md
+  - Reference: reference/index.md
+  - Explanation:
+      - explanation/index.md
+      - System: explanation/system.md
+      - Domain model: explanation/domain-model.md
+      - Contract: explanation/contract.md
+      - Decisions: peps/index.md
+      - Built on · Used by: explanation/graph.md
+hooks:
+  - tools/mkdocs_hooks/decisions.py
+  - tools/mkdocs_hooks/domain_model.py
+extra_css:
+  - stylesheets/extra.css
+markdown_extensions:
+  - admonition
+  - tables
+  - pymdownx.highlight
+  - attr_list
+  - md_in_html                # <figure markdown> for captioned images and videos
+  - pymdownx.superfences:
+      custom_fences:          # ```mermaid blocks render as diagrams (Material draws them, light and dark)
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tilde          # ~~strike~~ for superseded decisions
+  - pymdownx.snippets:
+      base_path: ["."]
+      check_paths: true
+plugins:
+  - search
+  - gallery:
+      examples_dirs: examples
+      gallery_dirs: docs/gallery
+      download_all_examples: false   # WHY: mkdocs-gallery 0.10.4 zips notebooks it never wrote and the build dies
+  - mkdocstrings:
+      handlers:
+        python:
+          paths: [src]
+          options: {show_source: true, members_order: source, docstring_section_style: list}

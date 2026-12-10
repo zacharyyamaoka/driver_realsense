@@ -1,0 +1,64 @@
+[project]
+name = "driver-realsense"
+version = "0.1.0"
+description = "RealsenseConfig in → aligned RGB + metric depth frames out, from a real Intel RealSense D4xx or its digital twin"
+readme = "README.md"  # WHY not ../README.md: hatchling refuses a readme outside the project; this one points up
+license = "MIT"
+authors = [{name = "Zach Yamaoka"}]
+requires-python = ">=3.12"
+# WHY .python-version = 3.13: mkdocs-gallery 0.10.4 (its latest, 2024) uses ast.Str, removed in Python 3.14.
+# Lift the pin when it ships a fix, or when the docs move to Zensical.
+# WHY numpy only at runtime: the records, the option table and the ISP model import without any SDK (lifted from
+# bam_ws intel_rgbd, whose runtime core was numpy-only too).
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+# WHY pinned (PEP 0008 §3): the vendor SDK is a pinned dependency, so a vendor update is a version bump plus the
+# conformance suite. 2.58.3.10794 is what bam_ws intel_rgbd locked and ran on the rack D435 (fw 5.15.1).
+real = ["pyrealsense2==2.58.3.10794"]
+# generic-rgbd-camera stays in bam_ws for now (path source below); only the shared-camera-model tests and a
+# camera_model= scene need it.
+sim = ["mujoco>=3.1", "generic-rgbd-camera[mujoco]"]
+dora = ["dora-rs==0.5.0", "pyarrow>=15"]
+test = [
+    "pytest>=8",
+    "pyrealsense2==2.58.3.10794",
+    "mujoco>=3.1",
+    "imageio>=2.34",
+    "generic-rgbd-camera[mujoco]",
+]
+
+[project.scripts]
+realsense-net = "driver_realsense.cli:main"
+
+[project.entry-points."robotparts.drivers"]
+realsense = "driver_realsense"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+# WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
+docs = [
+    "mkdocs>=1.6,<2",          # 2.0 drops plugins; stay on 1.x until Zensical
+    "mkdocs-material>=9.7,<10",
+    "mkdocstrings[python]>=0.29",
+    "mkdocs-gallery>=0.10",
+    "pillow>=11",              # mkdocs-gallery makes the card thumbnails with it
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/driver_realsense"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "contract: shared behavioral suite run against both the twin and the real camera",
+]
+
+[tool.uv.sources]
+# WHY a path into bam_ws, not a copy: generic_rgbd_camera is its own package (shared with other twins); lifting it is
+# a separate step. Read-only use; nothing here edits bam_ws.
+generic-rgbd-camera = { path = "/home/bam/bam_ws/src/core/mdp/agent/sensors/generic_rgbd_camera" }

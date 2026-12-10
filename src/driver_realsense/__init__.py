@@ -1,0 +1,94 @@
+"""driver_realsense: the Intel RealSense RGBD driver, real + digital twin behind one API (PEP 0008 §3).
+
+Lifted from bam_ws ``intel_rgbd`` (docs/provenance.md). One RGBD sensor contract, two interchangeable backends.
+
+``RealSenseCamera`` drives a physical Intel RealSense D4xx through
+pyrealsense2; ``RealSenseDigitalTwin`` drives a modeled D435 ISP over a
+rendered scene (MuJoCo by default).  Both accept the same ``RgbdConfig``,
+emit the same ``RgbdFrame``, report actual device state through
+``read_back()``, and recover through ``hardware_reset()``.
+
+    from driver_realsense import RgbdConfig, RealSenseDigitalTwin
+
+    sensor = RealSenseDigitalTwin()          # or RealSenseCamera()
+    sensor.start(RgbdConfig().manual().with_color(exposure=80, white_balance_k=3200))
+    frame = sensor.capture()                 # frame.rgb, frame.depth_m
+    actual = sensor.read_back()              # what the device is really doing
+    sensor.hardware_reset()                  # power-cycle; then start() again
+    sensor.conf_set("color.gain", 40)        # one option, as the device accepts it
+
+``RealsenseConfig`` is this driver's config type (the same class as ``RgbdConfig``).
+"""
+
+from .driver import DRIVER_METHODS, RealsenseDriver, open_camera
+from .options import (
+    OptionAmbiguousError,
+    OptionError,
+    OptionNotSupportedError,
+    OptionOutOfRangeError,
+    OptionReadOnlyError,
+    OptionSpec,
+    OptionTable,
+    unverified_rows,
+)
+from .real import RealSenseCamera, RealSenseDependencyError, find_device_serials
+from .records import (
+    COLOR_OPTION_RANGES,
+    D435_DEPTH_SCALE_M,
+    D435_MAX_DEPTH_M,
+    D435_MIN_DEPTH_M,
+    D435_STEREO_BASELINE_M,
+    DEPTH_OPTION_RANGES,
+    CameraDescription,
+    CaptureTimeoutError,
+    ColorConfig,
+    DepthConfig,
+    Intrinsics,
+    RealsenseConfig,
+    RgbdConfig,
+    RgbdFrame,
+    SensorNotStartedError,
+    WorldSnapshot,
+)
+from .twin import RealSenseDigitalTwin, SceneSource, quantize_config
+from .verify import measure_fps, settle
+
+__all__ = [
+    "DRIVER_METHODS",
+    "OptionAmbiguousError",
+    "OptionError",
+    "OptionNotSupportedError",
+    "OptionOutOfRangeError",
+    "OptionReadOnlyError",
+    "OptionSpec",
+    "OptionTable",
+    "RealsenseConfig",
+    "RealsenseDriver",
+    "open_camera",
+    "unverified_rows",
+    "COLOR_OPTION_RANGES",
+    "D435_DEPTH_SCALE_M",
+    "D435_MAX_DEPTH_M",
+    "D435_MIN_DEPTH_M",
+    "D435_STEREO_BASELINE_M",
+    "DEPTH_OPTION_RANGES",
+    "CameraDescription",
+    "CaptureTimeoutError",
+    "ColorConfig",
+    "DepthConfig",
+    "Intrinsics",
+    "RealSenseCamera",
+    "RealSenseDependencyError",
+    "RealSenseDigitalTwin",
+    "RgbdConfig",
+    "RgbdFrame",
+    "SceneSource",
+    "SensorNotStartedError",
+    "WorldSnapshot",
+    "find_device_serials",
+    "measure_fps",
+    "quantize_config",
+    "settle",
+]
+
+__version__ = "0.1.0"

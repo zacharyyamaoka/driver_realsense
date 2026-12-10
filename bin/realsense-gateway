@@ -1,0 +1,3 @@
+#!/bin/sh
+# Same WHY as bin/realsense-node.
+cd /home/bam/driver_realsense && exec "${REALSENSE_VENV:-/home/bam/driver_realsense/.venv}/bin/python" -m driver_realsense.gateway "$@"

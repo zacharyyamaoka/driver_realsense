@@ -1,0 +1,40 @@
+# realsense: the RealSense driver's dora graph (robotparts docs/drivers.md). Ships on the TWIN.
+# WHY the twin by default: the rack's RealSense cameras feed live pick pipelines, and a stream is exclusive; pointing
+# this at a real camera (drop REALSENSE_TWIN, set REALSENSE_SERIAL) makes this node the camera's one owner, so the pick
+# code must then read the node's topics instead of opening the camera itself. Never start it on a camera a pipeline holds.
+# Start under its own name on the shared coordinator (never stop another dataflow):
+#   /home/bam/hyper_rgb/netbelt/.venv/bin/dora start /home/bam/driver_realsense/dataflow.yml --name realsense --detach
+# Needs the package venv with dora: uv sync --project /home/bam/driver_realsense --extra dora --extra sim (twin) / --extra real
+nodes:
+  - id: realsense_node
+    _unstable_deploy:
+      machine: ubuntu          # the machine the camera is plugged into; keep the dataflow on it
+    path: /home/bam/driver_realsense/bin/realsense-node
+    restart_policy: always     # WHY: without it a crashed node stays dead while the dataflow reads Running
+    env:
+      REALSENSE_TWIN: "1"
+      REALSENSE_MODEL: D435
+      # REALSENSE_SERIAL: "044322072026"       # the real camera instead of the twin
+      # REALSENSE_CONFIG: /abs/path/config.json  # {"color": {...}, "depth": {...}}; default RealsenseConfig()
+    inputs:
+      tick: dora/timer/millis/100
+      command: realsense_gateway/command
+    outputs:
+      - rgb                    # HxWx3 uint8, encoding rgb8 (dora-hub metadata)
+      - depth                  # HxW uint16 mm, encoding mono16
+      - state                  # 2 Hz
+      - health                 # 1 Hz
+      - reply                  # per command
+  - id: realsense_gateway
+    _unstable_deploy:
+      machine: ubuntu
+    path: /home/bam/driver_realsense/bin/realsense-gateway
+    restart_policy: always
+    env:
+      REALSENSE_NET_SOCKET: /home/bam/.local/share/realsense-net/run/realsense.sock
+    inputs:
+      state: realsense_node/state
+      health: realsense_node/health
+      reply: realsense_node/reply
+    outputs:
+      - command

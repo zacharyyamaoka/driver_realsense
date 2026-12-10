@@ -1,0 +1,70 @@
+"""The base driver (docs/drivers.md, robotparts): one API, a real backend and a twin.
+
+``RealSenseCamera`` (real.py, pyrealsense2) and ``RealSenseDigitalTwin`` (twin.py, a modeled ISP over a scene) share
+these methods; :data:`DRIVER_METHODS` names them and the tests check both classes carry every one.
+
+    camera = open_camera("twin")                      # or open_camera("real", serial="…")
+    camera.start(RealsenseConfig().manual())
+    camera.conf_set("color.gain", 40)                # accept / reject / quantize as the device does
+    frame = camera.capture()
+"""
+
+from __future__ import annotations
+
+from typing import Any, Protocol
+
+from .options import OptionSpec
+from .records import CameraDescription, RgbdConfig, RgbdFrame
+
+DRIVER_METHODS = (
+    "start",
+    "stop",
+    "capture",
+    "apply",
+    "read_back",
+    "hardware_reset",
+    "conf_get",
+    "conf_set",
+    "conf_options",
+    "description",
+)
+
+
+class RealsenseDriver(Protocol):
+    """What every backend provides. ``model`` is the product word (``"D435"``, ``"D405"``…)."""
+
+    serial: str
+    model: str | None
+
+    def start(self, config: RgbdConfig | None = None) -> None: ...
+    def stop(self) -> None: ...
+    def capture(self, timeout_s: float = 5.0) -> RgbdFrame: ...
+    def apply(self, config: RgbdConfig) -> None: ...
+    def read_back(self) -> RgbdConfig: ...
+    def hardware_reset(self) -> None: ...
+    def conf_get(self, option: str) -> float: ...
+    def conf_set(self, option: str, value: float) -> float: ...
+    def conf_options(self) -> dict[str, OptionSpec]: ...
+
+    @property
+    def description(self) -> CameraDescription: ...
+
+
+def open_camera(backend: str = "twin", *, serial: str | None = None, model: str | None = None,
+                **twin_kwargs: Any) -> RealsenseDriver:
+    """``backend="real"`` -> RealSenseCamera (needs the ``[real]`` extra and a camera); ``"twin"`` -> the twin.
+
+    Nothing is opened until ``start()``; the real constructor only lists device serials when none is given.
+    """
+
+    if backend == "real":
+        from .real import RealSenseCamera
+
+        return RealSenseCamera(serial, model=model)
+    if backend == "twin":
+        from .twin import RealSenseDigitalTwin
+
+        if serial is not None:
+            twin_kwargs["serial"] = serial
+        return RealSenseDigitalTwin(model=model or "D435", **twin_kwargs)
+    raise ValueError(f"backend must be 'real' or 'twin', not {backend!r}")
