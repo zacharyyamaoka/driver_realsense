@@ -227,9 +227,11 @@ def develop_color(
     # WHY in row blocks of ~16k pixels: every stage up to the hue matrix is per pixel, so running them block by block
     # keeps the working set in the core's cache instead of streaming eight full-frame passes through memory; the noise
     # is drawn block by block from the same stream in the same (C) order, so the draws are the same.
-    encoded = np.empty(sensor.shape, dtype=np.float32)
     output = np.empty(sensor.shape, dtype=np.uint8)
     rows = max(1, _BLOCK_PIXELS * 3 // max(1, sensor[0].size)) if sensor.ndim > 1 else len(sensor)
+    # WHY a whole encoded frame only to sharpen (the blur needs every neighbour): otherwise each block is encoded into
+    # one block-sized array and quantized straight out of it, the same operations on the same values.
+    encoded = np.empty(sensor.shape if sharpen else (rows, *sensor.shape[1:]), dtype=np.float32)
     # WHY the gains tiled along a row: numpy broadcasts a 3-vector over a last axis of 3 about 20x slower than it
     # multiplies a contiguous row; each pixel still gets the same single float32 product, so no byte moves.
     pixel_rows = sensor.ndim == 3 and sensor.shape[-1] == 3
@@ -237,6 +239,7 @@ def develop_color(
     linear = np.empty((rows, *sensor.shape[1:]), dtype=np.float32)
     scratch = np.empty_like(linear)
     noise = np.empty(linear.shape, dtype=np.float64) if rng is not None else None
+    drawn_ahead = getattr(rng, "take_normals", None)  # noise_ahead.DrawnNoise: hands out a view, no copy
     for top in range(0, len(sensor), rows):
         count = min(rows, len(sensor) - top)
         block, spare = linear[:count], scratch[:count]
@@ -255,10 +258,14 @@ def develop_color(
             np.add(spare, sigma, out=spare)
             # WHY standard_normal, then a float32 cast: rng.normal(0, 1) is 0 + 1 * standard_normal, the same draws
             # from the same stream, so the generator ends where it always did and the next frame's noise is too.
-            draws = noise[:count]
-            rng.standard_normal(out=draws)
-            block_noise = draws.astype(np.float32)
-            np.multiply(block_noise, spare, out=spare)
+            # The cast happens inside the multiply (dtype=float32: each draw rounded to float32, then the float32
+            # product), the same value as casting a copy first.
+            if drawn_ahead is not None:
+                draws = drawn_ahead(noise[:count].size).reshape(noise[:count].shape)
+            else:
+                draws = noise[:count]
+                rng.standard_normal(out=draws)
+            np.multiply(draws, spare, out=spare, dtype=np.float32)
             np.add(block, spare, out=block)
 
         np.clip(block, 0.0, 1.0, out=block)
@@ -275,7 +282,7 @@ def develop_color(
             np.multiply(gamma_encoded, controls.contrast / 50.0, out=gamma_encoded)
         np.add(gamma_encoded, 0.5, out=gamma_encoded)
 
-        target = encoded[top:top + count]
+        target = encoded[top:top + count] if sharpen else encoded[:count]
         np.matmul(gamma_encoded, matrix.T, out=target)
         if not sharpen:
             _quantize_into(target, output[top:top + count])
@@ -361,8 +368,8 @@ def depth_pipeline(
         sigma = np.square(depth)
         np.multiply(sigma, subpixel, out=sigma)
         np.divide(sigma, intrinsics_fx * D435_STEREO_BASELINE_M, out=sigma)
-        noise = rng.standard_normal(size=depth.shape).astype(np.float32)  # = rng.normal(0, 1): the same draws
-        np.multiply(noise, sigma, out=sigma)
+        normals = rng.standard_normal(size=depth.shape)  # = rng.normal(0, 1): the same draws
+        np.multiply(normals, sigma, out=sigma, dtype=np.float32)  # each draw rounded to float32 first, as before
         np.add(depth, sigma, out=depth)
         invalid |= rng.random(size=depth.shape) < dropout
 

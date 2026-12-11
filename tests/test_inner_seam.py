@@ -59,12 +59,12 @@ def test_each_frame_is_one_camera_command_at_the_firmwares_exposure_and_gain(com
     rendered_outside_a_part = []
     original_render = PinholeCameraModel.render
 
-    def render(self, scene, settings, camera_pose=None):
+    def render(self, scene, settings, camera_pose=None, **storage):  # storage: robot_models 0.9.1's dtype=
         inside = any(frame.f_code.co_name == "__call__" and isinstance(frame.f_locals.get("self"), PinholeSensor)
                      for frame in _stack())
         if not inside:
             rendered_outside_a_part.append(settings)
-        return original_render(self, scene, settings, camera_pose)
+        return original_render(self, scene, settings, camera_pose, **storage)
 
     monkeypatch.setattr(PinholeCameraModel, "render", render)
     config = RgbdConfig()  # auto exposure: the firmware picks a new exposure every frame

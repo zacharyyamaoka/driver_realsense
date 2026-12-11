@@ -41,7 +41,16 @@ class DrawnNoise:
         start, self._next_normal = self._next_normal, self._next_normal + count
         if self._next_normal > self._normals.size:
             raise RuntimeError(f"the ISP asked for {self._next_normal} normals; this frame drew {self._normals.size}")
-        return self._normals[start:self._next_normal]
+        taken = self._normals[start:self._next_normal]
+        taken.flags.writeable = False  # WHY: the buffer is drawn into again two frames on; nobody writes it meanwhile
+        return taken
+
+    def take_normals(self, count: int) -> np.ndarray:
+        """The next ``count`` drawn normals (float64), read-only, without a copy: valid until this frame ends.
+
+        WHY (2026-12-10): the ISP multiplies them straight into its float32 block (a float32 cast inside the ufunc,
+        the same value as ``.astype(np.float32)``), instead of copying them into a buffer and casting a second copy."""
+        return self._take_normals(count)
 
     def standard_normal(self, size=None, dtype=np.float64, out=None):
         if dtype is not np.float64 and np.dtype(dtype) != np.float64:
@@ -61,15 +70,29 @@ class DrawnNoise:
         start, self._next_uniform = self._next_uniform, self._next_uniform + count
         if self._next_uniform > self._uniforms.size:
             raise RuntimeError(f"the ISP asked for {self._next_uniform} uniforms; this frame drew {self._uniforms.size}")
-        return self._uniforms[start:self._next_uniform].reshape(shape)
+        taken = self._uniforms[start:self._next_uniform]
+        taken.flags.writeable = False
+        return taken.reshape(shape)
 
 
-def draw_frame_noise(generator: np.random.Generator, height: int, width: int) -> DrawnNoise:
-    """Draw one ``height`` x ``width`` frame's noise from ``generator``, in the ISP's order."""
+def frame_buffers(height: int, width: int) -> tuple[np.ndarray, np.ndarray]:
+    """Empty float64 arrays for one ``height`` x ``width`` frame's normals and uniforms."""
 
     pixels = height * width
-    normals = generator.standard_normal(size=pixels * NORMALS_PER_PIXEL)  # = the colour draw then the depth draw
-    uniforms = generator.random(size=pixels * UNIFORMS_PER_PIXEL)
+    return np.empty(pixels * NORMALS_PER_PIXEL), np.empty(pixels * UNIFORMS_PER_PIXEL)
+
+
+def draw_frame_noise(generator: np.random.Generator, height: int, width: int,
+                     into: tuple[np.ndarray, np.ndarray] | None = None) -> DrawnNoise:
+    """Draw one ``height`` x ``width`` frame's noise from ``generator``, in the ISP's order, into ``into`` (fresh
+    arrays when ``None``).
+
+    WHY ``into`` (2026-12-10): filling the same two arrays frame after frame (``out=``, the same draws as allocating)
+    skips ~12 MB of fresh pages a 640x480 frame, ~0.5 ms of the worker's ~9 ms."""
+
+    normals, uniforms = frame_buffers(height, width) if into is None else into
+    generator.standard_normal(out=normals)  # = the colour draw then the depth draw
+    generator.random(out=uniforms)
     return DrawnNoise(normals, uniforms)
 
 
@@ -81,9 +104,10 @@ class _Draw(threading.Thread):
     pure and synchronous"); this one ends when its ~10 ms draw does. Starting it costs well under a millisecond.
     """
 
-    def __init__(self, generator: np.random.Generator, height: int, width: int):
+    def __init__(self, generator: np.random.Generator, height: int, width: int,
+                 into: tuple[np.ndarray, np.ndarray] | None = None):
         super().__init__(name="twin-noise", daemon=True)
-        self._arguments = (generator, height, width)
+        self._arguments = (generator, height, width, into)
         self._noise: DrawnNoise | None = None
         self._error: BaseException | None = None
 
@@ -108,18 +132,29 @@ class _Pending:
 
 
 class NoiseAhead:
-    """Owns the twin's noise generator: :meth:`frame_noise` returns this frame's noise and starts drawing the next."""
+    """Owns the twin's noise generator: :meth:`frame_noise` returns this frame's noise and starts drawing the next.
+
+    Two buffer sets per frame size take turns: this frame's noise is read from one while the next frame's is drawn
+    into the other, which held the previous frame's (done: the caller asks for a frame's noise once that frame's
+    predecessor is developed). :meth:`stop` lets both go."""
 
     def __init__(self, generator: np.random.Generator):
         self.generator = generator
         self._pending: _Pending | None = None
+        self._buffers: tuple[tuple[int, int], list[tuple[np.ndarray, np.ndarray]]] | None = None
 
     def frame_noise(self, height: int, width: int) -> DrawnNoise:
-        noise = self._collect((height, width))
+        size = (height, width)
+        if self._buffers is None or self._buffers[0] != size:
+            self._buffers = (size, [frame_buffers(height, width), frame_buffers(height, width)])
+        pair = self._buffers[1]
+        noise = self._collect(size)
         if noise is None:
-            noise = draw_frame_noise(self.generator, height, width)
-        draw = _Draw(self.generator, height, width)
-        self._pending = _Pending((height, width), self.generator.bit_generator.state, draw)
+            noise = draw_frame_noise(self.generator, height, width, into=pair[0])
+        # the set this frame's noise is NOT in: it held the previous frame's noise, which nothing reads any more
+        free = pair[1] if noise._normals is pair[0][0] else pair[0]
+        draw = _Draw(self.generator, height, width, into=free)
+        self._pending = _Pending(size, self.generator.bit_generator.state, draw)
         draw.start()
         return noise
 
@@ -127,6 +162,7 @@ class NoiseAhead:
         """Wait for a draw in flight and rewind the generator over it: no thread outlives the stream."""
 
         self._collect(None)
+        self._buffers = None
 
     def _collect(self, size: tuple[int, int] | None) -> DrawnNoise | None:
         pending, self._pending = self._pending, None

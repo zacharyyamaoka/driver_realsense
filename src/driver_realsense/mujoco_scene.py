@@ -34,7 +34,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 from robot_models.mujoco_world import SCENE_BACKENDS, MujocoScene, MujocoWorld
-from robot_models.sensors.camera_model import PinholeCameraModel, SceneView
+from robot_models.sensors.camera_model import IndexedSceneView, PinholeCameraModel, SceneView
 from robot_msgs.geometry import Pose
 
 from .records import WorldSnapshot
@@ -104,6 +104,10 @@ class MountedMujocoScene(MujocoScene):
         view = super().look(camera, camera_pose if camera_pose is not None else self.mount)
         if self.illumination == 1.0:
             return view
+        # WHY scale the palette (robot_models 0.9.1 IndexedSceneView): per pixel the same product as scaling the
+        # frame, without a frame-sized float64 pass (~2.5 ms a 640x480 frame)
+        if isinstance(view, IndexedSceneView):
+            return view.scaled(self.illumination)
         return SceneView(radiance=view.radiance * self.illumination, depth_m=view.depth_m)
 
 
