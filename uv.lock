@@ -318,6 +318,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },
+    { name = "pyrealsense2" },
     { name = "robot-drivers" },
     { name = "robot-models-lib" },
     { name = "robot-msgs" },
@@ -379,6 +380,7 @@ requires-dist = [
     { name = "mujoco", marker = "extra == 'test'", specifier = ">=3.11" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "pyarrow", marker = "extra == 'dora'", specifier = ">=15" },
+    { name = "pyrealsense2", specifier = "==2.58.3.10794" },
     { name = "pyrealsense2", marker = "extra == 'real'", specifier = "==2.58.3.10794" },
     { name = "pyrealsense2", marker = "extra == 'test'", specifier = "==2.58.3.10794" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
