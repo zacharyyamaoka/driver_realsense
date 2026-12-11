@@ -24,7 +24,7 @@ real = ["pyrealsense2==2.58.3.10794"]
 # WHY robot_models' mujoco extra (PEP 0008): the twin's MuJoCo scene is robot_models' MujocoWorld + MujocoScene
 # (OpenGL when a context exists, e.g. MUJOCO_GL=egl, else a threaded CPU ray cast); this driver keeps only the packaged
 # sort cell and its clock (mujoco_scene.py).
-sim = ["robot-models-lib[mujoco]>=0.8.0"]
+sim = ["robot-models-lib[mujoco]>=0.9.0"]
 dora = ["dora-rs==0.5.0", "pyarrow>=15"]
 # WHY kept (empty of anything new): robot_models is a runtime dependency since 0.6.0; `--extra robot-models` in older
 # commands keeps working.
