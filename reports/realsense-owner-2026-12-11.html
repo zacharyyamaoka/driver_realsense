@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RealSense Owner</title>
+<style>
+:root{--bg:#fff;--fg:#1b1f24;--muted:#5b6470;--card:#f5f7fa;--line:#dde2e8;--ok:#1a7f37;--warn:#9a6700;--err:#cf222e;--code:#eef1f5}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0d1117;--fg:#e6edf3;--muted:#9aa4b0;--card:#161b22;--line:#30363d;--ok:#3fb950;--warn:#d29922;--err:#f85149;--code:#1f2630}}
+body{background:var(--bg);color:var(--fg);font:15px/1.55 system-ui,sans-serif;margin:0;padding:24px 16px}
+main{max-width:920px;margin:0 auto}h1{font-size:1.5rem;margin:0 0 .3rem}h2{font-size:1.15rem;margin:2rem 0 .6rem;border-bottom:1px solid var(--line);padding-bottom:.3rem}
+.verdict{background:var(--card);border-left:4px solid var(--warn);padding:12px 16px;border-radius:6px}
+code,pre{background:var(--code);border-radius:4px;font:13px/1.45 ui-monospace,monospace}code{padding:1px 4px}pre{padding:12px;overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+.ok{color:var(--ok);font-weight:600}.err{color:var(--err);font-weight:600}.warn{color:var(--warn);font-weight:600}.muted{color:var(--muted)}
+svg{max-width:100%;height:auto}
+</style></head><body><main>
+<h1>RealSense owner: plug-in → like_keras → RobotDx</h1>
+<p class="muted">driver_realsense <code>main @ 36c63a3</code> · 2026-12-11 · Claude Opus 5.5</p>
+<div class="verdict"><b>The RealSense owner is built and landed. RobotDx attaches to it and shows the camera row with owner and diagnostics <span class="ok">ok</span>.</b> One thing is still missing: the camera's state port can't reach RobotDx yet. The cause is a like_keras wire bug (an <code>Image</code> can't be sent), and a peer's in-flight like_keras A76 change is the fix. No RealSense is plugged into bam-GPU, so all proof is on the fake D405 (fake sysfs and /proc, plus a fake pyrealsense2 whose pipeline refuses to start).</div>
+
+<h2>How it fits</h2>
+<svg viewBox="0 0 880 190" role="img" aria-label="seam diagram">
+<style>.b{fill:var(--card);stroke:var(--line);stroke-width:1.5}.t{fill:var(--fg);font:13px system-ui}.s{fill:var(--muted);font:11px system-ui}.a{stroke:var(--muted);stroke-width:1.5;fill:none;marker-end:url(#h)}</style>
+<defs><marker id="h" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--muted)"/></marker></defs>
+<rect class="b" x="10" y="20" width="160" height="60" rx="6"/><text class="t" x="22" y="45">plug D405 (USB)</text><text class="s" x="22" y="64">udev → lk-owner@ (PEP 0006, not built)</text>
+<rect class="b" x="210" y="20" width="200" height="60" rx="6"/><text class="t" x="222" y="45">driver_realsense_owner</text><text class="s" x="222" y="64">python -m … &lt;USB serial&gt;</text>
+<rect class="b" x="210" y="110" width="200" height="60" rx="6"/><text class="t" x="222" y="135">driver_realsense.layout + idle</text><text class="s" x="222" y="154">sysfs · /proc · SDK under SHARED lock</text>
+<rect class="b" x="450" y="20" width="200" height="60" rx="6"/><text class="t" x="462" y="45">usb:8086:0b5b:&lt;serial&gt;.sock</text><text class="s" x="462" y="64">+ …@&lt;port&gt;.sock (RobotDx today)</text>
+<rect class="b" x="690" y="20" width="180" height="60" rx="6"/><text class="t" x="702" y="45">RobotDx read_owner</text><text class="s" x="702" y="64">attach only (io-monitor lane)</text>
+<path class="a" d="M170,50H205"/><path class="a" d="M310,80V105"/><path class="a" d="M410,50H445"/><path class="a" d="M650,50H685"/>
+</svg>
+
+<h2>Proved</h2>
+<table>
+<tr><th>Claim</th><th>Evidence</th></tr>
+<tr><td>RobotDx's attach path reads the owner</td><td>io-monitor <code>lane/canfd-tree</code> <code>component_subscriber.py diagnose</code> against the running owner (fake D405). The state port was left out of this run, because of the wire bug below:
+<pre>driver_realsense: owner         <span class="ok">ok</span>   attached to the device's owner: 1 component at unix:…/usb:8086:0b5b:219323070276.sock
+driver_realsense: component     <span class="ok">ok</span>   RealSense D405 219323070276 diagnostics: 1 of 1 checks pass
+driver_realsense: current_state <span class="err">error</span> NoPortValue  the owner exposes no current_state for the device</pre>
+When the state port is included, the whole device reads <span class="err">OwnerUnreadable</span>: <code>Image.data has dtype float64, encoding rgb8 needs uint8</code>.</td></tr>
+<tr><td>Read-only and idle</td><td>In every test, <code>FakeRs.pipelines == 0</code> (no <code>rs.config</code>, no <code>rs.pipeline</code>) and no option writes. Configure and reset both refuse, and the only utility offered is <code>check_comms</code>.</td></tr>
+<tr><td>Busy means hands off</td><td>If a recorder holds the camera's video node, <code>layout</code> returns "not scanned: held by pid 4187" without loading the SDK, and <code>serve</code> exits 2 without creating a link.</td></tr>
+<tr><td>Rack bus lock rules</td><td>The SDK is only used while this process holds the lock SHARED. A sibling reader holding it SHARED still lets us through; a session holding it EXCLUSIVE makes us refuse.</td></tr>
+<tr><td>One owner per camera</td><td>A second <code>serve</code> exits 2 and loads nothing. A dead owner's stale link is replaced.</td></tr>
+<tr><td>Clean stop</td><td>In a real subprocess, SIGTERM and SIGINT each give exit 0, and both links are removed.</td></tr>
+<tr><td>Unplug shows up</td><td>Remove the sysfs node and the component's diagnostics go to <span class="err">error</span> while the owner keeps serving.</td></tr>
+<tr><td>Driver never imports the framework</td><td>A new ruler, <code>test_no_driver_realsense_module_imports_like_keras_or_robot_components</code>.</td></tr>
+<tr><td>Suite</td><td><code>618 passed, 52 skipped, 1 xfailed</code>. The xfail is strict and fails loudly once like_keras can carry an Image.</td></tr>
+<tr><td>Registry gate</td><td><code>robot-drivers check</code>: driver_realsense <span class="ok">PASS</span> (31 matches, plugged 1/1 strong). The one FAIL is driver_obsbot's in-flight <code>part</code> field, which belongs to the sibling session.</td></tr>
+</table>
+
+<h2>Decided for you</h2>
+<ul>
+<li><b>Idle camera = an explicit empty frame</b> (0×0, <code>meta.stream = "idle"</code> plus its identity), using the stock <code>RgbdCameraComponent</code> with heartbeat-only diagnostics. A silent port would show as an error, and streaming would hold the camera and block the rack recorder. Recorded in <code>docs/peps/0004</code>. Undo: <code>git revert 36c63a3</code>.</li>
+<li><b>Two socket names</b>: PEP 0006's port-less key, plus a <code>@port</code> alias because RobotDx's lane still reads that spelling. Set <code>LEGACY_ALIAS = False</code> once io-monitor moves over.</li>
+<li><b>No holder scan on every read</b>: it measured about 0.85 s per scan on bam-GPU (1143 processes). Holders are only checked just before the SDK is used.</li>
+<li><b><code>camera_info()</code> returns None while idle</b>: there are no intrinsics without a stream, and raising flashed an error record on the first step.</li>
+</ul>
+
+<h2>Left / blocked</h2>
+<ul>
+<li><span class="err">Blocked (like_keras)</span>: an Image can't travel over the wire on the pinned <code>7f7c62a</code> or on <code>main 21eb8a8</code>. A peer's uncommitted A76 change (<code>shaped_arrays</code>) fixes the dtype, but it crashes on a zero-size array (<code>memoryview(...).cast("B")</code>), and that kills the owner's attach thread. I reported it to the OBSBOT owner session and noted it in the shared notes.</li>
+<li><span class="warn">Next</span>: once A76 lands, bump the like-keras pin, remove the xfail mark, and rerun RobotDx's attach.</li>
+<li><span class="warn">Next (launcher session)</span>: add <code>owner = "driver_realsense_owner:camera_deployment"</code> to <code>robot-driver.toml</code> once the registry schema accepts an <code>owner</code> field. Today it rejects unknown fields, so adding it would turn the gate red.</li>
+<li><span class="warn">Follow-up</span>: <code>diagnostics.list_cameras</code> only accepts product ids starting with <code>0b</code>, but the registry also claims <code>0ad*</code>, <code>0af*</code>, <code>1155</code> and <code>38e5:*</code>. The owner would say "not plugged in" for those.</li>
+<li><span class="muted">Not run on a real camera</span>: none is plugged into bam-GPU (<code>robot-drivers match</code> listed two fdcanusbs, a C920e, a keyboard, a mouse and an ITE device).</li>
+</ul>
+</main></body></html>
