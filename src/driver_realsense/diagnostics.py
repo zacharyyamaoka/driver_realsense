@@ -1555,6 +1555,10 @@ def camera_report(
 
 # ----- actions -----------------------------------------------------------------------------------
 SERIAL_PLACEHOLDER = "<RealSense serial>"
+# WHY a sentinel, not a string: RobotDx's owner-free utilities (driver_realsense.ownerless) are confirmed by the host's
+# own dry-run -> token -> run flow, and the device is already named by its USB hardware_id, so the RealSense serial is
+# not asked for again; the serial is still read live and reported. No CLI value can spell it.
+CONFIRMED_BY_CALLER: Any = object()
 
 
 class NotCalibratable(Exception):
@@ -1887,7 +1891,7 @@ def act(
                         query_s=round(query_s, 3),
                     )
                 ]
-            if confirm != serial:
+            if confirm is not CONFIRMED_BY_CALLER and confirm != serial:
                 return refused(
                     "ConfirmMismatch",
                     f"--confirm {confirm!r} is not this camera's RealSense serial "

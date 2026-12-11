@@ -20,146 +20,175 @@ backend = "twin"
 
 [[driver.match]]
 key = "usb:8086:0ad1"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0ad2"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0ad3"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0ad4"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0ad5"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0ad6"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0af2"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0af6"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0afe"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0aff"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b00"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b01"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b03"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b07"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b0c"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b3a"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b48"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b49"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b4b"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b4d"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b52"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b56"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b5b"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b5c"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b68"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b6a"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b6b"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:1155"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:1156"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
@@ -167,10 +196,43 @@ product = "RealSense"
 # product = "RealSense" by the brand every RealSense device carries; no D500 has been plugged in here to record.
 [[driver.match]]
 key = "usb:38e5:*"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
 product = "RealSense"
 
 # A networked RealSense (D555 PoE) is claimed by declaration, any host (discovery module doc).
 [[driver.match]]
 key = "eth:"
+contract = "camera/rgbd"
 part = "driver_realsense:from_device"
+
+# The owner-free utilities RobotDx offers on this camera (RobotDx build contract v1; robot_drivers PEP 0007). Each is
+# the diagnostics plugin's action of the same name, run by driver_realsense.ownerless with the camera free of any owner
+# (exclusive: a streaming owner holds its nodes). WHY not check_comms / reset / identify: those come from the
+# camera/rgbd contract itself; open_console stays out, it is interactive and cannot print one JSON line.
+[[driver.utility]]
+name = "update_firmware"
+title = "Update firmware"
+summary = "flash the SDK-recommended firmware image with rs-fw-update; every option returns to its firmware default"
+side_effect = "changes"
+needs_owner = false
+exclusive = true
+module = "driver_realsense.ownerless"
+
+[[driver.utility]]
+name = "calibrate"
+title = "Run on-chip calibration"
+summary = "the SDK's on-chip self-calibration; the stored calibration is rewritten only when it improves a poor one"
+side_effect = "changes"
+needs_owner = false
+exclusive = true
+module = "driver_realsense.ownerless"
+
+[[driver.utility]]
+name = "reboot"
+title = "Reboot"
+summary = "hardware reset: the camera drops off USB for about 3 s and every option returns to its firmware default"
+side_effect = "interrupts"
+needs_owner = false
+exclusive = true
+module = "driver_realsense.ownerless"
