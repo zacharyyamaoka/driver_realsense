@@ -179,7 +179,7 @@ def test_the_idle_part_never_writes(host):
     camera = IdleRealSenseCamera("cam", serial=CAMERA_A["usb_serial"], env=env)
     with pytest.raises(ValueError, match="read-only"):
         camera.configure(CameraSettings(gain=20.0))
-    assert [utility.name for utility in camera.utilities()] == ["check_comms"]
+    assert [utility.name for utility in camera.utilities()] == ["check_comms", "identify"]  # identify: a viewer asks
     camera.settings()
     assert all(sensor.writes == [] for sensor in sdk.devices[0].query_sensors())
 

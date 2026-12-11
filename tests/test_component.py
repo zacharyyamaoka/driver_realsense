@@ -192,3 +192,52 @@ def test_the_idle_frame_reaches_a_client(served):
     address, _ = served
     state = read_ports(address, ["self__current_state"])["self__current_state"]
     assert state.header.meta["stream"] == "idle" and state.data.shape == (0, 0, 3)
+
+
+# ----- identify: the viewer's one ask for pixels ---------------------------------------------------
+def _fake_snapshot(calls):
+    import numpy as np
+
+    from driver_realsense.records import RgbdFrame as DriverRgbdFrame
+
+    def snapshot(rs, sdk_serial, **_):
+        calls.append(sdk_serial)
+        depth = np.full((4, 6), 0.5, np.float32)
+        depth[0, 0] = 0.0
+        return DriverRgbdFrame(rgb=np.full((4, 6, 3), 100, np.uint8), depth_m=depth, timestamp_s=123.0, frame_number=7)
+    return snapshot
+
+
+def test_identify_takes_one_snapshot_by_the_sdk_serial_and_every_later_read_carries_it(host, monkeypatch):
+    import driver_realsense.idle as idle
+
+    calls = []
+    monkeypatch.setattr(idle, "snapshot", _fake_snapshot(calls))
+    sdk, env = one_d405(host)
+    part = from_device(CAMERA_A["usb_serial"], env=env)
+    assert part.read().color.data.shape == (0, 0, 3)  # idle until asked
+    result = part.run("identify")
+    assert result.ok, result
+    assert calls == [CAMERA_A["realsense_serial"]]
+    assert result.values["width"] == 6 and result.values["height"] == 4 and result.values["median_depth_m"] == 0.5
+    frame = part.read()
+    assert frame.color.data.shape == (4, 6, 3) and frame.depth.data.shape == (4, 6)
+    assert frame.header.meta["stream"] == "idle" and frame.header.meta["snapshot_stamp"] == "123.0"
+    assert all(sensor.writes == [] for sensor in sdk.devices[0].query_sensors())  # still nothing written
+
+
+def test_identify_refuses_a_held_camera_without_streaming(host, monkeypatch):
+    import driver_realsense.idle as idle
+
+    calls = []
+    monkeypatch.setattr(idle, "snapshot", _fake_snapshot(calls))
+    sdk, env = one_d405(host)
+    part = from_device(CAMERA_A["usb_serial"], env=env)
+    host.process(4187, RECORDER, holds=("video0",))
+    result = part.run("identify")
+    assert not result.ok and "CameraUnavailable" in result.message
+    assert calls == [] and sdk.pipelines == 0 and part.snapshot is None
+
+
+def test_reset_is_still_not_offered():
+    assert [utility.name for utility in IdleRealSenseCamera.UTILITIES] == ["check_comms", "identify"]
