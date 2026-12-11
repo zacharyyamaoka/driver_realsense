@@ -17,12 +17,16 @@ What pytest collects from it, for this driver:
   (``FirmwareTwin.sensor_model``, robot_models PEP 0013); robot_models' model rulers judge that in
   ``tests/test_stepped_sensor.py``.
 
+- ``test_d1_*``: robot_drivers' D1 rung over ``driver_realsense.codec`` (robot_msgs <-> pyrealsense2's own values and
+  back), when robot_drivers is installed (the registry's gate); skipped in this repo's own environment.
+
 WHY the twin's scene is robot_models' ``IdealScene`` here: the rulers judge the firmware and the outside, not a
 world; the test card is the cheapest scene that still develops a real frame (and needs no MuJoCo).
 """
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 from robot_models.interfaces import CAMERA_RGBD
@@ -90,6 +94,26 @@ SPEC = DriverSpec(
     inner=inner_model_part,  # inner_contract defaults from the camera outside: CAMERA_MODEL
     inner_refused=optics_the_pinhole_cannot_render(),
 )
+
+
+def d1_codec():
+    """``DriverSpec.messages``: this driver's D1 codec (``driver_realsense.codec.codec``), or None where robot_drivers (the
+    rulers' package, not a runtime dependency) is not installed.
+
+    WHY optional: this repo's own environment pins a robot_models whose DriverSpec predates ``messages``; the registry's
+    gate (``robot-drivers status --run``) runs these rulers with robot_drivers on top, where D1 is judged."""
+
+    try:
+        from driver_realsense.codec import codec  # noqa: PLC0415
+        return codec()
+    except ModuleNotFoundError as missing:
+        if (missing.name or "").split(".")[0] != "robot_drivers":
+            raise
+        return None
+
+
+if "messages" in {field.name for field in dataclasses.fields(DriverSpec)}:
+    SPEC = dataclasses.replace(SPEC, messages=d1_codec())
 
 
 class TestRealSenseRulers(DriverRulers):
