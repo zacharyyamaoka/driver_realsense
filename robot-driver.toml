@@ -1,0 +1,9 @@
+# This driver as robot_drivers' registry reads it (robot_drivers.registry, robot_drivers PEP 0001): facts about this
+# driver live here, in its own repo; the registry only runs the rulers named below and lint-checks this file.
+schema = "robot-driver/1"
+
+[[driver]]
+name = "driver_realsense"
+part_types = ["camera/rgbd"]
+rulers = "tests/test_driver_rulers.py::TestRealSenseRulers"
+backend = "twin"
