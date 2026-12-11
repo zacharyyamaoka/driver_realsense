@@ -43,15 +43,19 @@ silent `current_state` as `NoPortValue` (error).
 
 ## Decision
 
-`driver_realsense/idle.py` (`IdleRealSenseCamera`, `idle_frame`, `idle_settings`): a read is a sysfs presence check
-(a few ms); identity and options go through `driver_realsense.device` (no `rs.config`, no `rs.pipeline`) only after a
-holder check and inside the rack bus lock SHARED, bounded, with the SDK objects dropped before returning; `configure`
-and `reset` refuse. `driver_realsense/layout.py` (`layout`, `camera_part`): the camera as one row. `driver_realsense_owner`
-(`camera_system`, `camera_deployment`, `serve`, `main`): the stock `RgbdCameraComponent` over the idle part with a
-heartbeat-only spec (`robot_diagnostics.Diagnostics()`), exposed as `self__current_state / current_config /
-diagnostics`, linked at `$XDG_RUNTIME_DIR/like_keras/usb:8086:<pid>:<USB serial>.sock` (PEP 0006's name) and, until
-RobotDx reads that name, `...@<port>.sock`. Refuses (exit 2) a second owner, an absent camera, a held camera or a held
-rack lock.
+`driver_realsense/idle.py` (`IdleRealSenseCamera`, `from_device`, `idle_frame`, `idle_settings`): a read is a sysfs
+presence check (a few ms); identity and options go through `driver_realsense.device` (no `rs.config`, no `rs.pipeline`)
+only after a holder check and inside the rack bus lock SHARED, bounded, with the SDK objects dropped before returning;
+`configure` and `reset` refuse; `camera_info` is None. `driver_realsense/layout.py` (`layout`, `camera_part`): the
+camera as one row. robot-driver.toml names `part = "driver_realsense:from_device"` on every match: robot_drivers'
+launcher builds `robot_drivers.component(from_device(device))` and serves it (PEP 0006).
+
+**Amended the same day (scope cut, Zach via the coordinator: "why would we need a separate owner for these different
+things? That feels a bit verbose"):** the first version (36c63a3) shipped a `driver_realsense_owner` package (builder,
+socket links, signals, refusal). It is removed: naming, serving, stop and replace are the launcher's, for every driver.
+What the generic path needs from the launcher, sent to it: name the contract (`camera/rgbd`) instead of detecting it
+from `settings()` (an SDK read at build time), and pass a heartbeat-only diagnostics spec (`robot_diagnostics.Diagnostics()`)
+for read-only plug-in parts: the stock `RgbdCameraDiagnostics` rate an idle camera on frame rate.
 
 WHY the holder check is not on every read: `scan_holders` reads every process's fds, about 0.85 s on bam-GPU (1143
 processes, 2026-12-11).
@@ -59,10 +63,11 @@ processes, 2026-12-11).
 ## Consequences
 
 - An idle owner never holds a camera node between its SDK moments, so the rack recorder and realsense-viewer start
-  beside it; tests hold `FakeRs.pipelines == 0` and no option write (tests/test_layout.py, tests/test_owner.py).
+  beside it; tests hold `FakeRs.pipelines == 0` and no option write (tests/test_layout.py, tests/test_component.py).
 - `camera_info` returns None while idle (no stream profile, so no intrinsics); a raise would read as a fault.
 - Frames on demand (a client asks the owner to stream) is the next rung; it needs a lease and a write path, not here.
 - Blocked outside this package (2026-12-11): like_keras 7f7c62a / main 21eb8a8 cannot carry a robot_msgs `Image` over
-  the wire (ndarray fields travel as flat float64), so RobotDx's attach fails the whole device (`OwnerUnreadable`). The
-  in-flight like_keras A76 (`shaped_arrays`) fixes the dtype, but as of 14:35 crashed on a zero-size array (the idle
-  frame) in `codec._encode`. Without `current_state`, RobotDx's attach reads owner ok + component diagnostics ok.
+  the wire (ndarray fields travel as flat float64), so RobotDx's attach fails the whole device (`OwnerUnreadable`).
+  A like_keras shaped-array fix is in flight (uncommitted in the main checkout): at 14:35 it crashed on a zero-size
+  array (the idle frame); by 15:00 the idle frame crossed (tests/test_component.py's strict xfail XPASSes in robot_drivers'
+  env, which uses that checkout). Without `current_state`, RobotDx's attach read owner ok + component diagnostics ok.

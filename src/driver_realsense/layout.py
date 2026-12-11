@@ -25,7 +25,7 @@ Nothing here is a new way to reach the camera; it is the diagnostics plugin's ow
   before returning, so nothing here keeps a node open.
 
 ``note`` says why the row is incomplete; it starts with ``"not scanned"`` when the camera must not be opened at all (not
-plugged, held by another process, the rack bus lock held), the owner's refusal test (``driver_realsense_owner``).
+plugged, held by another process, the rack bus lock held).
 """
 
 from __future__ import annotations

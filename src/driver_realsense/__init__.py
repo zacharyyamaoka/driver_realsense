@@ -70,6 +70,8 @@ from .twin import RealSenseDigitalTwin
 from .verify import measure_fps, settle
 
 __all__ = [
+    "IdleRealSenseCamera",
+    "from_device",
     "BACKENDS",
     "MATCHES",
     "discover",
@@ -124,3 +126,7 @@ __all__ = [
 ]
 
 __version__ = "0.1.0"
+
+# WHY last: idle imports diagnostics, which reads __version__ from this package. robot-driver.toml's
+# `part = "driver_realsense:from_device"` resolves here (robot_drivers' launcher).
+from .idle import IdleRealSenseCamera, from_device  # noqa: E402

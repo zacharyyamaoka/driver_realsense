@@ -6,7 +6,8 @@
     camera.settings()      # CameraSettings from the options read idle (no stream); frame_rate None: nothing streams
     camera.configure(...)  # ValueError: this part never writes
 
-What a plug-in owner serves (``driver_realsense_owner``; robot_drivers PEP 0006's default: "an owner started by a plug-in
+What a plugged camera is opened as (``part = "driver_realsense:from_device"`` in robot-driver.toml: robot_drivers' launcher
+serves ``robot_drivers.component(from_device(device))``; robot_drivers PEP 0006's default: "an owner started by a plug-in
 never sends commands on its own" and streams nothing heavy on launch). :class:`driver_realsense.part.RealSenseCameraPart`
 is the streaming part; this one never builds an ``rs.config`` or starts an ``rs.pipeline``.
 
@@ -83,6 +84,37 @@ def idle_settings(values: dict[str, float], *, frame_id: str = "") -> CameraSett
         header=Header(stamp=time.time(), frame_id=frame_id,
                       meta={f"{META_PREFIX}{key}": f"{value:g}" for key, value in sorted(values.items())}),
     )
+
+
+def _usb_serial(device: Any) -> str:
+    """A DeviceAddress (robot_msgs Usb: its ``serial``), a device key (``usb:8086:0b5b:<serial>[@port]``) or a bare USB
+    serial -> the USB descriptor serial. ValueError for an address that names no serial."""
+
+    serial = getattr(device, "serial", None)
+    if serial is None and isinstance(device, str):
+        serial = device
+        if device.startswith("usb:"):
+            parts = device.partition("@")[0].split(":")
+            serial = parts[3] if len(parts) == 4 else ""
+    if not serial:
+        raise ValueError(f"{device!r} names no USB serial: a RealSense is opened by its USB descriptor serial")
+    return str(serial)
+
+
+def from_device(device: Any, *, env: Environment | None = None) -> IdleRealSenseCamera:
+    """The read-only, idle part of the plugged RealSense ``device`` names: a robot_msgs DeviceAddress (``Usb``), a device
+    key (``usb:8086:0b5b:219323070276``) or a USB serial. What robot-driver.toml's ``part`` names (robot_drivers' launcher
+    wraps it in ``robot_drivers.component`` and serves it). Reads sysfs only; opens nothing until the first read.
+    LookupError ("not scanned: ...") when no such camera is plugged in."""
+
+    from .layout import camera_name
+
+    env = env if env is not None else Environment()
+    serial = _usb_serial(device)
+    camera = find_camera(serial, env)
+    if camera is None:
+        raise LookupError(f"not scanned: no RealSense with USB serial {serial} is plugged in")
+    return IdleRealSenseCamera(camera_name(camera), serial=serial, env=env)
 
 
 class IdleRealSenseCamera(PartBase):
@@ -162,4 +194,4 @@ class IdleRealSenseCamera(PartBase):
         raise ValueError(f"{self.name!r} is read-only: no reset")
 
 
-__all__ = ["CameraUnavailable", "IdleRealSenseCamera", "idle_frame", "idle_settings"]
+__all__ = ["CameraUnavailable", "IdleRealSenseCamera", "from_device", "idle_frame", "idle_settings"]

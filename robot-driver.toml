@@ -1,5 +1,7 @@
 # This driver as robot_drivers' registry reads it (robot_drivers.registry, robot_drivers PEP 0001): facts about this
 # driver live here, in its own repo; the registry only runs the rulers named below and lint-checks this file.
+# `part` on each match is what robot_drivers' launcher opens a plugged device with (robot_drivers PEP 0006):
+# from_device(DeviceAddress) -> the read-only, idle camera (driver_realsense.idle, docs/peps/0004).
 # The [[driver.match]] entries are the devices it claims, as static data (robot_drivers PEP 0005): RobotDx and
 # `robot-drivers match` read them without importing this package; `robot-drivers check` keeps them equal to its
 # discovery MATCHES and replays the recorded devices in tests/data/plugged/.
@@ -18,126 +20,157 @@ backend = "twin"
 
 [[driver.match]]
 key = "usb:8086:0ad1"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0ad2"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0ad3"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0ad4"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0ad5"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0ad6"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0af2"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0af6"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0afe"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0aff"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b00"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b01"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b03"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b07"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b0c"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b3a"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b48"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b49"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b4b"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b4d"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b52"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b56"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b5b"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b5c"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b68"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b6a"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:0b6b"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:1155"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 [[driver.match]]
 key = "usb:8086:1156"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 # RealSense's own vendor id, any product (the D500 family over USB; the vendor's udev rules say it is RealSense-exclusive).
 # product = "RealSense" by the brand every RealSense device carries; no D500 has been plugged in here to record.
 [[driver.match]]
 key = "usb:38e5:*"
+part = "driver_realsense:from_device"
 product = "RealSense"
 
 # A networked RealSense (D555 PoE) is claimed by declaration, any host (discovery module doc).
 [[driver.match]]
 key = "eth:"
+part = "driver_realsense:from_device"
