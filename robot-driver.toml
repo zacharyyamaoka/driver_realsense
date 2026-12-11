@@ -1,9 +1,143 @@
 # This driver as robot_drivers' registry reads it (robot_drivers.registry, robot_drivers PEP 0001): facts about this
 # driver live here, in its own repo; the registry only runs the rulers named below and lint-checks this file.
-schema = "robot-driver/1"
+# The [[driver.match]] entries are the devices it claims, as static data (robot_drivers PEP 0005): RobotDx and
+# `robot-drivers match` read them without importing this package; `robot-drivers check` keeps them equal to its
+# discovery MATCHES and replays the recorded devices in tests/data/plugged/.
+schema = "robot-driver/2"
 
 [[driver]]
 name = "driver_realsense"
 part_types = ["camera/rgbd"]
 rulers = "tests/test_driver_rulers.py::TestRealSenseRulers"
 backend = "twin"
+
+# Every Intel RealSense D4xx product id in the vendor's udev rules (discovery.REALSENSE_D4XX_PRODUCT_IDS; librealsense2-udev-rules
+# 2.59.1, /lib/udev/rules.d/60-librealsense2-udev-rules.rules). WHY product = "RealSense": 8086 is Intel's whole vendor id
+# (NICs, hubs, Bluetooth); every D4xx names itself "Intel(R) RealSense(TM) Depth Camera 4xx" (the D405 recorded on bam-GPU,
+# 2026-10-22: tests/data/plugged/d405-6-1).
+
+[[driver.match]]
+key = "usb:8086:0ad1"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0ad2"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0ad3"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0ad4"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0ad5"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0ad6"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0af2"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0af6"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0afe"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0aff"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b00"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b01"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b03"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b07"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b0c"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b3a"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b48"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b49"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b4b"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b4d"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b52"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b56"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b5b"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b5c"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b68"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b6a"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:0b6b"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:1155"
+product = "RealSense"
+
+[[driver.match]]
+key = "usb:8086:1156"
+product = "RealSense"
+
+# RealSense's own vendor id, any product (the D500 family over USB; the vendor's udev rules say it is RealSense-exclusive).
+# product = "RealSense" by the brand every RealSense device carries; no D500 has been plugged in here to record.
+[[driver.match]]
+key = "usb:38e5:*"
+product = "RealSense"
+
+# A networked RealSense (D555 PoE) is claimed by declaration, any host (discovery module doc).
+[[driver.match]]
+key = "eth:"
