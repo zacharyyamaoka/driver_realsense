@@ -13,7 +13,8 @@ table{border-collapse:collapse;width:100%;font-size:14px}td,th{border-bottom:1px
 svg{max-width:100%;height:auto}
 </style></head><body><main>
 <h1>RealSense owner: plug-in → like_keras → RobotDx</h1>
-<p class="muted">driver_realsense <code>main @ 36c63a3</code> · 2026-12-11 · Claude Opus 5.5</p>
+<p class="muted">driver_realsense <code>main @ ae7e270</code> (first version 36c63a3) · 2026-12-11 · Claude Opus 5.5</p>
+<div class="verdict" style="border-color:var(--ok);margin-bottom:12px"><b>Update, same day: scope cut.</b> Zach: "why would we need a separate owner for these different things?" The <code>driver_realsense_owner</code> package is gone. The launcher serves <code>robot_drivers.component(from_device(device))</code> for every driver. All this repo now provides is <code>part = "driver_realsense:from_device"</code> on each of its 31 <code>[[driver.match]]</code> entries, which opens the camera read-only and idle. <code>robot-drivers check</code> passes on the launcher branch <code>2240400</code>. On robot_drivers main it fails only because main doesn't know the <code>part</code> field yet. In robot_drivers' environment, which uses the local like_keras checkout with the in-flight shaped-array fix, the idle frame now reaches a client too: the strict xfail XPASSes. The sections below describe the first version; the evidence still applies to the idle part and the RobotDx read.</div>
 <div class="verdict"><b>The RealSense owner is built and landed. RobotDx attaches to it and shows the camera row with owner and diagnostics <span class="ok">ok</span>.</b> One thing is still missing: the camera's state port can't reach RobotDx yet. The cause is a like_keras wire bug (an <code>Image</code> can't be sent), and a peer's in-flight like_keras A76 change is the fix. No RealSense is plugged into bam-GPU, so all proof is on the fake D405 (fake sysfs and /proc, plus a fake pyrealsense2 whose pipeline refuses to start).</div>
 
 <h2>How it fits</h2>
