@@ -11,7 +11,7 @@ backend of this driver (rung D3).
     camera = RealSenseCameraPart("front", twin)                  # any RealsenseDriver, started here if it is not
 
 WHY a part outside (Zach, Daily Note 2026-11-29: "all cameras should look the same from the outside"; 2026-12-10, the
-burger): this is what like_keras wraps (``like_keras.part.part_component``, examples/plot_02_like_keras_component.py)
+burger): this is what like_keras wraps (``robot_components.hardware.part_component``, examples/plot_02_like_keras_component.py)
 and what robot_models' conformance suite holds to the contract (tests/test_driver_rulers.py), the same checks every
 camera passes. The mapping is :mod:`driver_realsense.messages` (pure functions); this class only keeps the bookkeeping
 ``PartBase`` asks for. Same shape as package_template's driver ``CameraPart`` (556fb34).

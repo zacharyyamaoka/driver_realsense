@@ -24,10 +24,27 @@ jobs:
           python-version: "3.13"
       - name: Package graph
         run: python3 tools/package_graph.py --check
+      # WHY (like_keras A75, 2026-12-10): the D3 example and its tests need robot_components, which is private (and
+      # robot_state_machine under it). With a read-only token in repo secret DEPS_READ_TOKEN (as robot_components'
+      # docs.yml) CI fetches them and runs everything; without it the tests are skipped and the docs build from the
+      # dev-public group (pyproject) without the D3 gallery card, so the public site still deploys.
+      - name: Private deps
+        env:
+          DEPS_READ_TOKEN: ${{ secrets.DEPS_READ_TOKEN }}
+        run: |
+          if [ -n "$DEPS_READ_TOKEN" ]; then
+            git config --global url."https://x-access-token:${DEPS_READ_TOKEN}@github.com/".insteadOf "https://github.com/"
+            echo "PRIVATE_DEPS=1" >> "$GITHUB_ENV"
+          else
+            echo "::warning::no DEPS_READ_TOKEN: robot_components (private) cannot be fetched; tests skipped, docs built from dev-public without the D3 card"
+            echo "DOCS_GROUPS=--no-default-groups --group dev-public" >> "$GITHUB_ENV"
+            echo 'GALLERY_IGNORE=(__init__|00_vendor_only|capture_gallery|plot_02_like_keras_component)\.py' >> "$GITHUB_ENV"
+          fi
       - name: Tests
+        if: env.PRIVATE_DEPS == '1'
         run: uv run --project . --group dev pytest -q tests || echo "pytest exited $?"
       - name: Docs
-        run: uv run --project . --group docs mkdocs build --strict
+        run: uv run --project . $DOCS_GROUPS --group docs mkdocs build --strict
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
