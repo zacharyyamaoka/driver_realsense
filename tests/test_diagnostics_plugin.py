@@ -530,22 +530,34 @@ def test_a_usb3_link_is_quiet_and_says_which_generation(host):
 
 
 # ----- diagnose: busy, locked, missing -----------------------------------------------------------
-def test_a_held_camera_reports_busy_and_the_sdk_is_never_touched(host, contract):
+def test_a_held_camera_reports_busy_and_its_sibling_is_still_read(host, contract):
+    """camera_free is per camera (2026-12-10): the held camera is BusyHeldBy, the free one is asked."""
+
     device_a = realsense(CAMERA_A, host.plug(CAMERA_A))
     device_b = realsense(CAMERA_B, host.plug(CAMERA_B))
     sdk = FakeRealSense([device_a, device_b])
     host.process(4187, RECORDER, holds=("video0",))
     records = diagnostics.diagnose(env=host.environment(sdk))
     assert_contract(contract, records)
-    # not even imported: enumerating would open the held camera
-    assert (sdk.loads, sdk.contexts) == (0, 0)
     for name in ("identity", "firmware"):
         held = check(records, name, port="6-1")
         assert (held["level"], held["code"]) == ("unknown", "BusyHeldBy")
         assert "pid 4187 python" in held["message"]
-        sibling = check(records, name, port="6-2")
-        assert (sibling["level"], sibling["code"]) == ("unknown", "OtherRealSenseBusy")
-        assert "6-1: pid 4187 python" in sibling["message"]
+        assert check(records, name, port="6-2")["level"] == "ok"
+
+
+def test_with_every_camera_held_the_sdk_is_never_touched(host, contract):
+    device_a = realsense(CAMERA_A, host.plug(CAMERA_A))
+    device_b = realsense(CAMERA_B, host.plug(CAMERA_B))
+    sdk = FakeRealSense([device_a, device_b])
+    host.process(4187, RECORDER, holds=("video0",))
+    host.process(4188, RECORDER, holds=("video6",))
+    records = diagnostics.diagnose(env=host.environment(sdk))
+    assert_contract(contract, records)
+    assert (sdk.loads, sdk.contexts) == (0, 0)  # not even imported
+    for port, pid in (("6-1", "4187"), ("6-2", "4188")):
+        held = check(records, "identity", port=port)
+        assert held["code"] == "BusyHeldBy" and f"pid {pid} python" in held["message"]
     # the passive check still runs
     assert check(records, "usb link", port="6-1")["level"] == "ok"
     assert check(records, "usb link", port="6-2")["level"] == "ok"

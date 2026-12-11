@@ -206,10 +206,9 @@ def test_diagnose_at_0_1_sends_no_config_and_reads_no_option(host):
 def test_a_held_camera_gets_no_config_read_and_says_why(host, contract):
     sdk, _, _ = two_cameras(host)
     host.process(4100, RECORDER, holds=("video6",))
-    records = diagnostics.diagnose(env=v02(host, sdk))
+    records = diagnostics.diagnose("042222070792B", env=v02(host, sdk))
     assert_contract(contract, records)
-    assert not config_records(records)
-    assert sdk.contexts == 0
+    assert not config_records(records)  # the held camera's options are never read (its free sibling's are: test_two_cameras)
     status = next(r for r in records if r["record"] == "status" and r["name"] == "D435 usb-042222070792B: configuration")
     assert status["level"] == "unknown" and status["code"] == "BusyHeldBy"
 
