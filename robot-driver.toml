@@ -237,9 +237,10 @@ needs_owner = false
 exclusive = true
 module = "driver_realsense.ownerless"
 
-# D0, vendor only (robot_drivers.vendor_only): `robot-drivers status --run --hardware` runs the pyrealsense2-only script
+# D0, vendor only (robot_drivers.vendor_only, a top-level table): `robot-drivers status --run --hardware` runs the pyrealsense2-only script
 # with the D405/D4xx above plugged in and free. It sets colour exposure, takes one frame and restores what it changed.
-[driver.vendor_only]
+[[vendor_only]]  # top level, beside [[driver]]: an older robot_drivers' check refuses unknown [[driver]] fields
+driver = "driver_realsense"
 script = "examples/00_vendor_only.py"
 extra = "real"
 timeout_s = 90
