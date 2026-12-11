@@ -71,7 +71,126 @@ def find_device_serials() -> tuple[str, ...]:
     return tuple(serials)
 
 
-class RealSenseCamera:
+class _SensorOptions:
+    """``conf_get`` / ``conf_set`` / ``conf_options`` over a device's sensors, for the streaming camera and the idle one.
+
+    The host class sets ``_rs``, ``_device``, ``_color_sensor``, ``_depth_sensor``, ``serial``, ``model`` and
+    ``_require_sensors()`` (the streaming camera: raise unless started; :class:`driver_realsense.device.RealSenseDevice`:
+    nothing, its sensors are open without a stream).
+    """
+
+    _rs: Any
+    _device: Any | None
+    _color_sensor: Any | None
+    _depth_sensor: Any | None
+    serial: str
+    model: str | None
+
+    def _require_sensors(self) -> None:
+        raise NotImplementedError
+
+    def _camera_info(self, name: str) -> str | None:
+        rs = self._rs
+        key = getattr(rs.camera_info, name)
+        if self._device is not None and self._device.supports(key):
+            return self._device.get_info(key)
+        return None
+
+    def _sensors(self) -> dict[str, Any]:
+        self._require_sensors()
+        sensors = {"color": self._color_sensor, "depth": self._depth_sensor}
+        if self._color_sensor is self._depth_sensor:
+            sensors["stereo"] = self._depth_sensor
+        return sensors
+
+    def _resolve(self, option: str) -> tuple[str, Any, Any]:
+        """``"color.exposure"`` or a bare unique name -> (qualified name, sensor, rs.option).
+
+        Same refusals as the twin's table: unknown sensor or option -> OptionNotSupportedError,
+        a bare name on two different sensors -> OptionAmbiguousError.
+        """
+
+        sensors = self._sensors()
+        if "." in option:
+            sensor_name, name = option.split(".", 1)
+            sensor = sensors.get(sensor_name)
+            if sensor is None:
+                raise OptionNotSupportedError(f"no sensor {sensor_name!r}; sensors: {sorted(sensors)}")
+            candidates = [(sensor_name, sensor)]
+        else:
+            name = option
+            seen: list[tuple[str, Any]] = []
+            for sensor_name, sensor in sensors.items():
+                if all(sensor is not other for _, other in seen):
+                    seen.append((sensor_name, sensor))
+            candidates = seen
+        rs_option = getattr(self._rs.option, name, None)
+        if rs_option is None:
+            raise OptionNotSupportedError(f"librealsense has no option {name!r}")
+        having = [(sensor_name, sensor) for sensor_name, sensor in candidates if sensor.supports(rs_option)]
+        if not having:
+            raise OptionNotSupportedError(f"{self.model or 'this camera'} has no option {option!r}")
+        if len(having) > 1:
+            choices = sorted(f"{sensor_name}.{name}" for sensor_name, _ in having)
+            raise OptionAmbiguousError(f"{option!r} is on more than one sensor: name one of {choices}")
+        sensor_name, sensor = having[0]
+        return f"{sensor_name}.{name}", sensor, rs_option
+
+    def conf_get(self, option: str) -> float:
+        """The value the device holds for ``option`` (``"color.gain"``, or a bare unique name)."""
+
+        _qualified, sensor, rs_option = self._resolve(option)
+        return float(sensor.get_option(rs_option))
+
+    def conf_set(self, option: str, value: float) -> float:
+        """Write one option; returns the value the device now holds.
+
+        The device's own range decides (``get_option_range``): out of range raises
+        OptionOutOfRangeError, the value snaps to the device step, a read-only option raises
+        OptionReadOnlyError — the same rule (``options.quantize_checked``) the twin applies to its
+        table.  A librealsense refusal of the write itself comes back as OptionError.
+        """
+
+        qualified, sensor, rs_option = self._resolve(option)
+        if sensor.is_option_read_only(rs_option):
+            raise OptionReadOnlyError(f"{qualified} is read-only")
+        rng = sensor.get_option_range(rs_option)
+        snapped = quantize_checked(qualified, value, float(rng.min), float(rng.max), float(rng.step))
+        try:
+            sensor.set_option(rs_option, snapped)
+        except RuntimeError as exc:
+            raise OptionError(f"{qualified}: the device refused {snapped:g}: {exc}") from exc
+        return float(sensor.get_option(rs_option))
+
+    def conf_options(self) -> dict[str, OptionSpec]:
+        """Every option the connected device reports, with the device's own range and default."""
+
+        rows: dict[str, OptionSpec] = {}
+        seen: list[Any] = []
+        for sensor_name, sensor in self._sensors().items():
+            if any(sensor is other for other in seen):
+                continue
+            seen.append(sensor)
+            physical = "stereo" if sensor_name == "stereo" or (
+                sensor is self._color_sensor and sensor is self._depth_sensor) else sensor_name
+            for rs_option in sensor.get_supported_options():
+                rng = sensor.get_option_range(rs_option)
+                rows[f"{physical}.{rs_option.name}"] = OptionSpec(
+                    physical,
+                    rs_option.name,
+                    float(rng.min),
+                    float(rng.max),
+                    float(rng.step),
+                    float(rng.default),
+                    read_only=bool(sensor.is_option_read_only(rs_option)),
+                    verified=True,
+                    source=f"device {self.serial} ({self._camera_info('firmware_version')})",
+                )
+        return rows
+
+
+
+class RealSenseCamera(_SensorOptions):
     """A physical D435 behind the shared RGBD sensor contract."""
 
     # (config field, rs option name) pairs pushed to each sensor, in order: auto toggles first, and laser_power
@@ -329,106 +448,10 @@ class RealSenseCamera:
     def description(self) -> CameraDescription:
         return self._description
 
-    # -- generic options (conf_get / conf_set) -----------------------------
-
-    def _sensors(self) -> dict[str, Any]:
+    def _require_sensors(self) -> None:
+        # WHY: this class opens its sensors through the pipeline, so its options exist only while it streams (the
+        # contract tests pin it); an idle camera's options are driver_realsense.device.RealSenseDevice's.
         self._require_started()
-        sensors = {"color": self._color_sensor, "depth": self._depth_sensor}
-        if self._color_sensor is self._depth_sensor:
-            sensors["stereo"] = self._depth_sensor
-        return sensors
-
-    def _resolve(self, option: str) -> tuple[str, Any, Any]:
-        """``"color.exposure"`` or a bare unique name -> (qualified name, sensor, rs.option).
-
-        Same refusals as the twin's table: unknown sensor or option -> OptionNotSupportedError,
-        a bare name on two different sensors -> OptionAmbiguousError.
-        """
-
-        sensors = self._sensors()
-        if "." in option:
-            sensor_name, name = option.split(".", 1)
-            sensor = sensors.get(sensor_name)
-            if sensor is None:
-                raise OptionNotSupportedError(f"no sensor {sensor_name!r}; sensors: {sorted(sensors)}")
-            candidates = [(sensor_name, sensor)]
-        else:
-            name = option
-            seen: list[tuple[str, Any]] = []
-            for sensor_name, sensor in sensors.items():
-                if all(sensor is not other for _, other in seen):
-                    seen.append((sensor_name, sensor))
-            candidates = seen
-        rs_option = getattr(self._rs.option, name, None)
-        if rs_option is None:
-            raise OptionNotSupportedError(f"librealsense has no option {name!r}")
-        having = [(sensor_name, sensor) for sensor_name, sensor in candidates if sensor.supports(rs_option)]
-        if not having:
-            raise OptionNotSupportedError(f"{self.model or 'this camera'} has no option {option!r}")
-        if len(having) > 1:
-            choices = sorted(f"{sensor_name}.{name}" for sensor_name, _ in having)
-            raise OptionAmbiguousError(f"{option!r} is on more than one sensor: name one of {choices}")
-        sensor_name, sensor = having[0]
-        return f"{sensor_name}.{name}", sensor, rs_option
-
-    def conf_get(self, option: str) -> float:
-        """The value the device holds for ``option`` (``"color.gain"``, or a bare unique name)."""
-
-        _qualified, sensor, rs_option = self._resolve(option)
-        return float(sensor.get_option(rs_option))
-
-    def conf_set(self, option: str, value: float) -> float:
-        """Write one option; returns the value the device now holds.
-
-        The device's own range decides (``get_option_range``): out of range raises
-        OptionOutOfRangeError, the value snaps to the device step, a read-only option raises
-        OptionReadOnlyError — the same rule (``options.quantize_checked``) the twin applies to its
-        table.  A librealsense refusal of the write itself comes back as OptionError.
-        """
-
-        qualified, sensor, rs_option = self._resolve(option)
-        if sensor.is_option_read_only(rs_option):
-            raise OptionReadOnlyError(f"{qualified} is read-only")
-        rng = sensor.get_option_range(rs_option)
-        snapped = quantize_checked(qualified, value, float(rng.min), float(rng.max), float(rng.step))
-        try:
-            sensor.set_option(rs_option, snapped)
-        except RuntimeError as exc:
-            raise OptionError(f"{qualified}: the device refused {snapped:g}: {exc}") from exc
-        return float(sensor.get_option(rs_option))
-
-    def conf_options(self) -> dict[str, OptionSpec]:
-        """Every option the connected device reports, with the device's own range and default."""
-
-        rows: dict[str, OptionSpec] = {}
-        seen: list[Any] = []
-        for sensor_name, sensor in self._sensors().items():
-            if any(sensor is other for other in seen):
-                continue
-            seen.append(sensor)
-            physical = "stereo" if sensor_name == "stereo" or (
-                sensor is self._color_sensor and sensor is self._depth_sensor) else sensor_name
-            for rs_option in sensor.get_supported_options():
-                rng = sensor.get_option_range(rs_option)
-                rows[f"{physical}.{rs_option.name}"] = OptionSpec(
-                    physical,
-                    rs_option.name,
-                    float(rng.min),
-                    float(rng.max),
-                    float(rng.step),
-                    float(rng.default),
-                    read_only=bool(sensor.is_option_read_only(rs_option)),
-                    verified=True,
-                    source=f"device {self.serial} ({self._camera_info('firmware_version')})",
-                )
-        return rows
-
-    def _camera_info(self, name: str) -> str | None:
-        rs = self._rs
-        key = getattr(rs.camera_info, name)
-        if self._device is not None and self._device.supports(key):
-            return self._device.get_info(key)
-        return None
 
     def _require_started(self) -> tuple[Any, RgbdConfig]:
         if self._pipeline is None or self._config is None:

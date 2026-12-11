@@ -37,6 +37,15 @@ from .options import (
     unverified_rows,
 )
 from .real import RealSenseCamera, RealSenseDependencyError, find_device_serials
+from .device import (
+    DeviceAmbiguousError,
+    DeviceNotFoundError,
+    RealSenseDevice,
+    RealSenseDeviceInfo,
+    list_devices,
+    open_device,
+    select_device,
+)
 from .records import (
     COLOR_OPTION_RANGES,
     D435_DEPTH_SCALE_M,
@@ -102,6 +111,13 @@ __all__ = [
     "SensorNotStartedError",
     "WorldSnapshot",
     "find_device_serials",
+    "DeviceAmbiguousError",
+    "DeviceNotFoundError",
+    "RealSenseDevice",
+    "RealSenseDeviceInfo",
+    "list_devices",
+    "open_device",
+    "select_device",
     "measure_fps",
     "quantize_config",
     "settle",

@@ -4,6 +4,8 @@
     python -m driver_realsense.diagnostics diagnose [--device ID] [--parent PATH] [--passive]
     python -m driver_realsense.diagnostics act --device ID --action check_comms
     python -m driver_realsense.diagnostics act --device ID --action reboot --confirm SERIAL [--dry-run]
+    python -m driver_realsense.diagnostics act --device ID --action set_config --key color.gain --value 40 --confirm SERIAL
+    python -m driver_realsense.diagnostics act --device ID --action reset_config [--key K] --to default --confirm SERIAL
 
 It speaks the IO diagnostics plugin boundary (io-diagnostics ``docs/build-plan-v1.md``, "Plugin
 boundary"): JSON lines on stdout, each a diagnostics record v0 (io-diagnostics
@@ -36,7 +38,12 @@ The rules that keep it from hurting anything:
   ``physical_port`` (the sysfs path of the camera's video node) or an exact serial match, never by
   elimination, and the pairing is cached so a busy camera still has its name.
 - **Never a stream.** The SDK is asked through ``rs.context().query_devices()`` and
-  ``camera_info`` only.
+  ``camera_info`` only, and, for a record-0.2 host (``IO_DIAGNOSTICS_RECORD_VERSION``), each camera's options
+  read idle through its sensors (``driver_realsense.device``: no ``rs.config``, no ``rs.pipeline``), inside the
+  same gates. They are the Configuration tab's ``config`` records (io-diagnostics docs/state-config-v1.md
+  sections 2 and 8, the shapes of its camera_twins fixture): ``group`` the sensor, ``type`` bool / float,
+  ``range``, the device's own ``default``; read-only options are not settings. No ``stored``: a RealSense keeps
+  options in RAM until a power cycle, so there is nothing to Save and no ``persist_config``.
 - **Busy means hands off.** Enumerating opens EVERY RealSense, and bam_rack_twin's recorder refuses
   to start while any other process holds a RealSense node (``hardware/record.py:
   camera_holders``). So while any other process holds any RealSense video or usbfs node, or
@@ -52,8 +59,14 @@ The rules that keep it from hurting anything:
   runs nothing and prints one ``action-result`` line whose ``command`` is what the button would
   run. There is no ``identify``: a D400 has no LED and the SDK has no identify call.
 
+- **Config writes** (record 0.2): ``set_config --key K --value V`` and ``reset_config [--key K]
+  --to default|stored`` (``stored`` = what a power cycle leaves = the defaults; ``expected`` is refused: no
+  deployment record names a RealSense option yet). Same gates and ``--confirm <RealSense serial>`` as the
+  actions above; the device's own range refuses, its step snaps (``options.quantize_checked``), and the plugin
+  prints the ``config`` records it then reads back plus ``ConfigSet`` (exit 0) or ``ConfigRejected`` (exit 1).
+
 Exit codes: 0 = ran (the records carry the verdict), 3 = an action was refused, 1 = an action
-failed, 2 = usage.
+failed (``ConfigRejected`` included), 2 = usage.
 """
 
 from __future__ import annotations
@@ -76,6 +89,13 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from . import __version__
+from .device import (
+    OptionReading,
+    RealSenseDevice,
+    describe_device,
+    port_from_physical_port,
+)
+from .options import OptionError
 from .real import RealSenseCamera, _load_pyrealsense2
 from .records import RgbdConfig
 
@@ -219,6 +239,51 @@ ACTIONS: tuple[dict[str, Any], ...] = (
 )
 ACTION_NAMES = tuple(action["name"] for action in ACTIONS)
 ACTION_BY_NAME = {action["name"]: action for action in ACTIONS}
+# v0.2 (io-diagnostics docs/state-config-v1.md section 8): the Configuration tab's writes, registered only for a host that
+# says record 0.2 or later. WHY no persist_config: a RealSense keeps its options in RAM, there is nothing to save.
+# Titles are the vocabulary's (contract/record.py); scope device as the camera_twins fixture's (one entity per camera).
+CONFIG_ACTIONS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "set_config",
+        "title": "Set configuration…",
+        "description": "Set one option live on the idle camera (no stream), through its sensor: the device's range "
+        "refuses, its step snaps, and the value read back is reported. The camera keeps it until a power cycle, a "
+        "reboot, or the next driver start that names that option.",
+        "danger": "changes",
+        "scope": "device",
+        "confirm": "Set an option on {name} ({serial})?",
+        "preconditions": [CAMERA_FREE, BUS_LOCK_FREE],
+        "kind": "changes",
+    },
+    {
+        "name": "reset_config",
+        "title": "Reset configuration…",
+        "description": "Put one option (or, with no key, every option) back to the device's own default, live.",
+        "danger": "changes",
+        "scope": "device",
+        "confirm": "Reset options on {name} ({serial})?",
+        "preconditions": [CAMERA_FREE, BUS_LOCK_FREE],
+        "kind": "changes",
+    },
+)
+CONFIG_ACTION_NAMES = tuple(action["name"] for action in CONFIG_ACTIONS)
+RECORD_VERSION_ENV = "IO_DIAGNOSTICS_RECORD_VERSION"
+RECORD_FD_ENV = "IO_DIAGNOSTICS_RECORD_FD"  # io-diagnostics docs/runs-v1.md section 3
+CONFIG_WRITE = {"gates": ["camera_free", "bus_lock_free"]}
+RESET_TARGETS = ("default", "stored", "expected")
+
+
+def speaks_config(record_version: str) -> bool:
+    """Whether the host reads record 0.2 (``config`` records, the config actions): ``"0.2"`` and later."""
+
+    try:
+        return tuple(int(part) for part in str(record_version).split(".")[:2]) >= (0, 2)
+    except ValueError:
+        return False
+
+
+def registered_actions(record_version: str) -> tuple[dict[str, Any], ...]:
+    return ACTIONS + (CONFIG_ACTIONS if speaks_config(record_version) else ())
 
 # WHY only D405: the RobotParts agent has frozen no other RealSense id yet (actions-vocabulary
 # "Identity: model_id"); a model without an entry reports an empty id, never a guess.
@@ -385,7 +450,7 @@ def _run_command(argv: Sequence[str], timeout_s: float) -> tuple[int, str]:
 
 
 def _spawn_detached(argv: Sequence[str]) -> int:
-    process = subprocess.Popen(  # noqa: S603 - argv is a fixed tool name
+    process = subprocess.Popen(
         list(argv),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
@@ -417,6 +482,8 @@ class Environment:
     spawn: Callable[[Sequence[str]], int] = _spawn_detached
     clock: Callable[[], float] = time.time
     own_pid: int = field(default_factory=os.getpid)
+    # The record version the host reads (``IO_DIAGNOSTICS_RECORD_VERSION``); 0.2 adds config records and writes.
+    record_version: str = field(default_factory=lambda: os.environ.get(RECORD_VERSION_ENV) or "0.1")
 
 
 @dataclass(frozen=True)
@@ -780,6 +847,10 @@ class SdkView:
     info: dict[str, str] | None = None
     sdk_version: str = ""
     query_s: float | None = None
+    # record 0.2: the camera's options, read idle; None = not read (``config_code`` / ``config_message`` say why)
+    config: tuple[OptionReading, ...] | None = None
+    config_code: str = ""
+    config_message: str = ""
 
 
 def query_sdk(rs: Any) -> list[dict[str, str]]:
@@ -799,16 +870,6 @@ def query_sdk(rs: Any) -> list[dict[str, str]]:
                 continue  # one unreadable field must not hide the rest
         found.append(info)
     return found
-
-
-def port_from_physical_port(text: str) -> str | None:
-    """The USB port in a path: ``/sys/devices/.../usb6/6-2/6-2:1.0/video4linux/video0`` -> 6-2."""
-
-    ports = [segment for segment in re.split(r"[/\\]", text or "") if PORT_NAME.match(segment)]
-    if ports:
-        return ports[-1]
-    found = re.search(r"usb-(\d+-[\d.]+)", text or "")  # a host tree path: host/usb-6-2/d405-...
-    return found[1] if found else None
 
 
 def match_sdk(
@@ -873,8 +934,33 @@ def match_sdk(
 # 2026-12-10): on plug-in a registry maps the DeviceAddress (driver_realsense.discovery) to this driver, then launches the
 # component or attaches as a remote hardware interface. Pass 2 keeps the direct read below (rs.context camera_info, behind
 # the holder check and the rack bus lock); facts scraped from the host (sysfs, udev, permissions) stay direct either way.
+def read_config(rs: Any, views: dict[str, SdkView], env: Environment) -> None:
+    """Each paired camera's options, read idle (``RealSenseDevice.read_options``: no stream), into its view."""
+
+    by_serial = {
+        view.info.get("serial_number"): view for view in views.values() if view.info and view.info.get("serial_number")
+    }
+    if not by_serial:
+        return
+    for handle in rs.context().query_devices():
+        try:
+            info = describe_device(rs, handle, sys_root=env.sys_root)
+            view = by_serial.get(info.serial)
+            if view is None:
+                continue
+            view.config = RealSenseDevice(handle, rs=rs, info=info).read_options()
+        except Exception as error:  # noqa: BLE001 - WHY: one camera's failed read is its record, not a crash
+            if view is not None:
+                view.config_code, view.config_message = "ConfigReadFailed", f"{type(error).__name__}: {error}"
+
+
 def read_sdk(
-    cameras: Sequence[UsbCamera], env: Environment, *, passive: bool, now: float
+    cameras: Sequence[UsbCamera],
+    env: Environment,
+    *,
+    passive: bool,
+    now: float,
+    config: bool = False,
 ) -> dict[str, SdkView]:
     """One gated SDK read for every camera, or the reason none was made (module docstring)."""
 
@@ -916,13 +1002,16 @@ def read_sdk(
             started = time.monotonic()
             infos = query_sdk(rs)
             query_s = time.monotonic() - started
+            views = match_sdk(cameras, infos, sdk_version=sdk_version, query_s=query_s, now=now)
+            if config:
+                read_config(rs, views, env)
     except BusLockHeld as held:
         return every(
             "BusLockHeld", f"the rack bus lock is held by {held.args[0]} (an experiment runs)"
         )
     except Exception as error:  # noqa: BLE001 - WHY: an SDK fault becomes a record, not a crash
         return every("SdkQueryFailed", f"the SDK query failed: {type(error).__name__}: {error}")
-    return match_sdk(cameras, infos, sdk_version=sdk_version, query_s=query_s, now=now)
+    return views
 
 
 # ----- the checks --------------------------------------------------------------------------------
@@ -985,6 +1074,7 @@ def camera_records(
     parent: str | None = None,
     setup: Sequence[SetupCheck] = (),
     firmware_image: Path | None = None,
+    record_version: str = "0.1",
 ) -> list[dict[str, Any]]:
     """The camera's entities and checks, as contract records.
 
@@ -1009,7 +1099,7 @@ def camera_records(
     }
     offered = [
         action
-        for action in ACTIONS
+        for action in registered_actions(record_version)
         if action["name"] != "update_firmware" or firmware_image is not None
     ]
     if realsense_serial:
@@ -1190,6 +1280,66 @@ def camera_records(
                 measurements=[_measurement("expected_rate", stream.fps, "Hz")],
             )
         )
+    if speaks_config(record_version):
+        records += configuration_records(path, camera, view, realsense_serial, now=now, status=status)
+    return records
+
+
+def config_type(spec: Any) -> str:
+    """``bool`` for an on/off option (0..1 step 1 named enable_ / emitter_ / hdr_), else ``float``.
+
+    WHY this rule: the io-diagnostics camera_twins fixture's, so the twin and the real camera draw the same inputs.
+    """
+
+    is_switch = spec.minimum == 0 and spec.maximum == 1 and spec.step == 1
+    return "bool" if is_switch and spec.name.startswith(("enable_", "emitter_", "hdr_")) else "float"
+
+
+def config_record(path: str, reading: OptionReading, *, now: float, source: str) -> dict[str, Any]:
+    """One option as a contract ``config`` record (docs/state-config-v1.md sections 2 and 8)."""
+
+    spec = reading.spec
+    kind = config_type(spec)
+    value, default = reading.value, spec.default
+    if kind == "bool":
+        value, default = bool(value), bool(default)
+    fields = {
+        "path": path,
+        "key": reading.key,
+        "value": value,
+        "group": spec.sensor,
+        "stamp": now,
+        "source": source,
+        "writable": True,
+        "type": kind,
+        "range": [spec.minimum, spec.maximum] if kind != "bool" else None,
+        "default": default,
+    }
+    return {"schema": SCHEMA, "record": "config", **_compact(fields, required=("key", "value"))}
+
+
+def configuration_records(
+    path: str, camera: UsbCamera, view: SdkView, serial: str, *, now: float, status: Callable[..., dict]
+) -> list[dict[str, Any]]:
+    """The writable options as ``config`` records and one ``configuration`` status saying how they were read."""
+
+    if view.config is None:
+        code = view.config_code or view.code or "ConfigNotRead"
+        why = view.config_message or view.message or "the SDK was not asked"
+        return [status("configuration", UNKNOWN, f"options not read: {why}", code=code)]
+    source = f"driver_realsense idle read of {serial or camera.label} (no stream)"
+    settings = [reading for reading in view.config if reading.spec is not None and not reading.spec.read_only]
+    unreadable = [reading for reading in view.config if reading.error]
+    records = [config_record(path, reading, now=now, source=source) for reading in settings]
+    values = [("settings", len(settings)), ("read_only", sum(1 for r in view.config if r.spec and r.spec.read_only))]
+    if unreadable:
+        names = ", ".join(reading.key for reading in unreadable)
+        message = f"{len(settings)} settings read idle (no stream); the SDK would not read {names}"
+        errors = [(f"error {reading.key}", reading.error) for reading in unreadable]
+        records.append(status("configuration", WARN, message, code="OptionUnreadable", values=values + errors))
+    else:
+        message = f"{len(settings)} settings read idle (no stream) from {serial or camera.label}"
+        records.append(status("configuration", OK, message, values=values))
     return records
 
 
@@ -1254,8 +1404,8 @@ def _not_found(device: str, cameras: Sequence[UsbCamera], now: float, why: str =
 
 
 # ----- the three verbs ---------------------------------------------------------------------------
-def describe() -> dict[str, Any]:
-    """What this plugin claims and can do (the plugin boundary's ``describe``)."""
+def describe(record_version: str = "0.1") -> dict[str, Any]:
+    """What this plugin claims and can do (the plugin boundary's ``describe``); record 0.2 adds the config writes."""
 
     try:
         sdk = f"pyrealsense2 {importlib.metadata.version('pyrealsense2')}"
@@ -1268,7 +1418,8 @@ def describe() -> dict[str, Any]:
         "schema": SCHEMA,
         "matches": [{"bus": "usb", "vid": INTEL_VENDOR_ID, "pid": f"{REALSENSE_PRODUCT_PREFIX}*"}],
         "actions": [
-            {"schema": SCHEMA, "record": "action", **_action_fields(action)} for action in ACTIONS
+            {"schema": SCHEMA, "record": "action", **_action_fields(action)}
+            for action in registered_actions(record_version)
         ],
         "icon": "camera",
         "sdk": sdk,
@@ -1279,6 +1430,7 @@ def describe() -> dict[str, Any]:
         "RealSense serial>: identity.serial_number, the {serial} in its confirm text",
         "dry_run": "act ... --dry-run runs nothing and prints one action-result line whose "
         "command is what the button would run",
+        **({"config_write": CONFIG_WRITE} if speaks_config(record_version) else {}),
     }
 
 
@@ -1300,7 +1452,7 @@ def diagnose(
         # Only an SDK read turns an unknown RealSense serial into a port; anything else is absent.
         if not cameras or passive or not _could_be_realsense_serial(device):
             return [_not_found(device, cameras, now)]
-    views = read_sdk(cameras, env, passive=passive, now=now)
+    views = read_sdk(cameras, env, passive=passive, now=now, config=speaks_config(env.record_version))
     live = {port: view.info for port, view in views.items() if view.info}
     if live:
         for camera in cameras:
@@ -1363,6 +1515,7 @@ def camera_report(
         parent=parent,
         setup=setup_checks(camera, probe, env),
         firmware_image=image,
+        record_version=env.record_version,
     )
 
 
@@ -1404,10 +1557,41 @@ def run_on_chip_calibration(rs: Any, serial: str) -> dict[str, Any]:
     return {"health_before": float(before), "health_after": float(after), "wrote": wrote}
 
 
+def _value_text(value: str | None) -> str:
+    number = parse_config_value(value)
+    return f"{number:g}" if number is not None else repr(value)
+
+
+def parse_config_value(value: str | None) -> float | None:
+    """``--value``: a number, or true / false (1 / 0); None when it is neither."""
+
+    if value is None:
+        return None
+    if value.strip().lower() in ("true", "false"):
+        return 1.0 if value.strip().lower() == "true" else 0.0
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
 def planned_command(
-    action: str, serial: str, image: Path | None, env: Environment
+    action: str,
+    serial: str,
+    image: Path | None,
+    env: Environment,
+    *,
+    key: str | None = None,
+    value: str | None = None,
 ) -> tuple[str, list[str]]:
     """``("argv" | "sdk", command)``: exactly what ``act`` runs for this action, as text."""
+
+    opened = f"driver_realsense.device.open_device('{serial}')"
+    read_back = f"{opened}.read_options()  # the read-back, printed as config records"
+    if action == "set_config":
+        return "sdk", [f"{opened}.conf_set('{key}', {_value_text(value)})", read_back]
+    if action == "reset_config":
+        return "sdk", [f"{opened}.conf_reset({repr(key) if key else ''})", read_back]
 
     if action in ("check_comms", "check_firmware"):
         return "sdk", [
@@ -1462,6 +1646,75 @@ def passive_preconditions(
     return results
 
 
+def config_write(
+    rs: Any,
+    serial: str,
+    action: str,
+    *,
+    key: str | None,
+    value: str | None,
+    to: str | None,
+    path: str,
+    camera: UsbCamera,
+    env: Environment,
+    now: float,
+    event: Callable[..., dict[str, Any]],
+) -> tuple[int, list[dict[str, Any]]]:
+    """``set_config`` / ``reset_config`` on the idle camera: the write, then every setting read back as ``config``
+    records and ``ConfigSet`` (exit 0), or ``ConfigRejected`` (exit 1) with nothing written."""
+
+    def rejected(message: str, **args: Any) -> tuple[int, list[dict[str, Any]]]:
+        return 1, [event("ConfigRejected", WARN, f"{action} {key or '(every option)'}: {message}", key=key, **args)]
+
+    if action == "set_config":
+        if not key:
+            return rejected("--key is required")
+        number = parse_config_value(value)
+        if number is None:
+            return rejected(f"--value {value!r} is not a number, true or false")
+    else:
+        to = to or "default"
+        if to not in RESET_TARGETS:
+            return rejected(f"--to is one of {', '.join(RESET_TARGETS)}")
+        if to == "expected":
+            return rejected("no deployment record names a RealSense option, so there is no expected value")
+    camera_handle = None
+    for handle in rs.context().query_devices():
+        info = describe_device(rs, handle, sys_root=env.sys_root)
+        if info.serial == serial:
+            camera_handle = RealSenseDevice(handle, rs=rs, info=info)
+            break
+    if camera_handle is None:
+        return rejected(f"RealSense {serial} is no longer listed by the SDK")
+    try:
+        old = camera_handle.conf_get(key) if key else None
+        if action == "set_config":
+            kept = camera_handle.conf_set(key, number)
+        else:
+            # WHY stored = default: a RealSense stores nothing, so what a restart leaves is the factory default
+            kept = camera_handle.conf_reset(key)
+    except OptionError as error:
+        return rejected(f"{type(error).__name__}: {error}")
+    readings = camera_handle.read_options()
+    source = f"driver_realsense idle read of {serial} after {action} (no stream)"
+    records = [
+        config_record(path, reading, now=now, source=source)
+        for reading in readings
+        if reading.spec is not None and not reading.spec.read_only
+    ]
+    if key:
+        asked = number if action == "set_config" else "default"
+        message = f"{action} {key}: {old:g} -> {kept:g} on {camera.label} ({serial})"
+        if action == "set_config" and abs(kept - number) > 1e-9:
+            message += f" (asked {number:g}; the device keeps {kept:g}, its step)"
+        records.append(event("ConfigSet", "info", message, key=key, old=old, asked=asked, kept=kept,
+                             realsense_serial=serial))
+    else:
+        message = f"{action}: every option of {camera.label} ({serial}) back to its default"
+        records.append(event("ConfigSet", "info", message, to=to, realsense_serial=serial))
+    return 0, records
+
+
 def act(
     device: str,
     action: str,
@@ -1469,6 +1722,9 @@ def act(
     *,
     dry_run: bool = False,
     env: Environment | None = None,
+    key: str | None = None,
+    value: str | None = None,
+    to: str | None = None,
 ) -> tuple[int, list[dict[str, Any]]]:
     """Run one registered action on one camera: ``(exit code, records)``. Refuses, never takes.
 
@@ -1499,13 +1755,16 @@ def act(
     def refused(reason: str, message: str) -> tuple[int, list[dict[str, Any]]]:
         return 3, [event("ActionRefused", WARN, f"{action} refused: {message}", reason=reason)]
 
-    if action not in ACTION_BY_NAME:
-        registered = ", ".join(ACTION_NAMES)
+    # WHY every action, whatever the record version: describe registers the config writes only for a 0.2 host, but a
+    # person running act by hand (the parked real check) must reach them too
+    definitions = {item["name"]: item for item in ACTIONS + CONFIG_ACTIONS}
+    if action not in definitions:
+        registered = ", ".join(definitions)
         return refused("UnknownAction", f"registered: {registered} (a D400 has no identify)")
     if camera is None:
         named = "matches several cameras" if targets else "matches no plugged RealSense"
         return refused("DeviceNotFound", f"{device!r} {named}; diagnose pairs RealSense serials")
-    definition = ACTION_BY_NAME[action]
+    definition = definitions[action]
     needs_confirm = definition["danger"] != "query"
     if dry_run:
         known = cache.get(hardware_id) or {}
@@ -1515,7 +1774,7 @@ def act(
             image, why = update_candidate(known, env)
             if image is None:
                 return refused("NotOffered", f"it is not offered for this camera: {why}")
-        kind, command = planned_command(action, serial, image, env)
+        kind, command = planned_command(action, serial, image, env, key=key, value=value)
         result = {
             "schema": SCHEMA,
             "record": "action-result",
@@ -1602,6 +1861,9 @@ def act(
                     f"({serial or 'unreadable'}); nothing was changed",
                 )
             started = time.monotonic()
+            if action in CONFIG_ACTION_NAMES:
+                return config_write(rs, serial, action, key=key, value=value, to=to, path=path, camera=camera,
+                                    env=env, now=now, event=event)
             if action == "open_console":
                 tool = env.which(VIEWER_TOOL)
                 if tool is None:
@@ -1697,8 +1959,7 @@ def act(
 
 # ----- CLI ---------------------------------------------------------------------------------------
 def _emit(stream: TextIO, records: Iterable[dict[str, Any]]) -> None:
-    for record in records:
-        stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+    stream.writelines(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
     stream.flush()
 
 
@@ -1742,10 +2003,14 @@ def main(
         action="store_true",
         help="run nothing: print one action-result line naming the command and its preconditions",
     )
+    action.add_argument("--key", help="set_config / reset_config: the option, sensor.option (color.gain)")
+    action.add_argument("--value", help="set_config: the new value (a number, or true / false)")
+    action.add_argument("--to", help="reset_config: default | stored (= default on a RealSense) | expected")
     arguments = parser.parse_args(argv)
     out = stream if stream is not None else sys.stdout
     if arguments.verb == "describe":
-        _emit(out, [describe()])
+        version = (env or Environment()).record_version
+        _emit(out, [describe(version)])
         return 0
     if arguments.verb == "diagnose":
         records = diagnose(
@@ -1763,9 +2028,25 @@ def main(
         arguments.confirm,
         dry_run=arguments.dry_run,
         env=env,
+        key=arguments.key,
+        value=arguments.value,
+        to=arguments.to,
     )
-    _emit(out, records)
+    _emit(out if stream is not None else _record_stream(), records)
     return code
+
+
+def _record_stream() -> TextIO:
+    """``$IO_DIAGNOSTICS_RECORD_FD`` when the host runs an act on a terminal (io-diagnostics docs/runs-v1.md), else
+    stdout, the protocol of every other verb (as driver_obsbot's)."""
+
+    fd = os.environ.get(RECORD_FD_ENV)
+    if fd and fd.isdigit():
+        try:
+            return os.fdopen(int(fd), "w", buffering=1)
+        except OSError:
+            pass
+    return sys.stdout
 
 
 if __name__ == "__main__":

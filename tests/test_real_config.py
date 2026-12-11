@@ -19,9 +19,6 @@ import json
 
 import pytest
 from _fake_rs import FakeRs, d405, d435
-from driver_realsense import device as rs_device
-from driver_realsense import diagnostics
-from driver_realsense.options import OptionOutOfRangeError, OptionReadOnlyError
 from test_diagnostics_plugin import (  # noqa: F401 - host and contract are fixtures
     CAMERA_A,
     CAMERA_B,
@@ -30,6 +27,10 @@ from test_diagnostics_plugin import (  # noqa: F401 - host and contract are fixt
     contract,
     host,
 )
+
+from driver_realsense import device as rs_device
+from driver_realsense import diagnostics
+from driver_realsense.options import OptionOutOfRangeError, OptionReadOnlyError
 
 OVERHEAD = {**CAMERA_B, "realsense_serial": "042222070792", "usb_serial": "042222070792B"}
 
@@ -296,3 +297,50 @@ def test_reset_config_puts_one_key_or_every_key_back_to_the_default(host):
     code, records = act(host, sdk, "--action", "reset_config", "--key", "color.gain", "--to", "expected",
                         "--confirm", "042222070792")
     assert code == 1 and records[-1]["code"] == "ConfigRejected"
+
+
+# ----- the real half (parked: hardware off 2026-12-10) ------------------------------------------
+# env DRIVER_REALSENSE_REAL=1 uv run --project /home/bam/driver_realsense --extra real --group dev pytest -q \
+#     /home/bam/driver_realsense/tests/test_real_config.py -k real_camera
+from _real_gate import DEVICE_SERIALS, SKIP_REASON  # noqa: E402
+
+
+@pytest.mark.skipif(not DEVICE_SERIALS, reason=SKIP_REASON)
+@pytest.mark.parametrize("serial", DEVICE_SERIALS or ["none"])
+def test_real_camera_idle_config_round_trip(serial, monkeypatch):
+    """On a connected, idle camera: both serials paired, every option read with no stream, gain set and read back
+    through a fresh handle, an out-of-range value refused, an off-step value snapped, the original restored."""
+
+    import pyrealsense2 as rs
+
+    def no_stream(*_args, **_kwargs):
+        raise AssertionError("idle config started a stream")
+
+    monkeypatch.setattr(rs, "pipeline", no_stream)
+    infos = {info.serial: info for info in rs_device.list_devices()}
+    info = infos[serial]
+    assert info.usb_serial and info.usb_port and info.hardware_id, info  # the console's USB id -> this serial
+    assert rs_device.select_device(info.hardware_id).serial == serial
+    camera = rs_device.open_device(serial)
+    unreadable = {reading.key: reading.error for reading in camera.read_options() if reading.error}
+    assert not unreadable, f"read idle, the SDK refused: {unreadable}"
+    options = camera.conf_options()
+    key = "color.gain" if "color.gain" in options else "stereo.gain"
+    spec = options[key]
+    original = camera.conf_get(key)
+    target = spec.minimum + round((spec.minimum + spec.maximum) / 2 - spec.minimum)  # mid-range, on a step of 1
+    target = target if target != original else target + max(spec.step, 1.0)
+    try:
+        assert camera.conf_set(key, target) == target
+        assert rs_device.open_device(serial).conf_get(key) == target  # a fresh handle: the device holds it
+        with pytest.raises(OptionOutOfRangeError):
+            camera.conf_set(key, spec.maximum + 10 * max(spec.step, 1.0))
+        assert camera.conf_get(key) == target
+        if "depth.laser_power" in options and options["depth.laser_power"].step > 1:
+            laser = options["depth.laser_power"]
+            before = camera.conf_get("depth.laser_power")
+            off_step = laser.minimum + laser.step * 2 + laser.step / 3
+            assert camera.conf_set("depth.laser_power", off_step) == laser.minimum + laser.step * 2
+            camera.conf_set("depth.laser_power", before)
+    finally:
+        camera.conf_set(key, original)
