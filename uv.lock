@@ -4,7 +4,7 @@ requires-python = ">=3.12"
 
 [manifest]
 overrides = [
-    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=ff10b20" },
+    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=ef90051" },
     { name = "robot-diagnostics", git = "https://github.com/zacharyyamaoka/robot_diagnostics?rev=8aa97cb" },
     { name = "robot-models-lib", git = "https://github.com/zacharyyamaoka/robot_models?rev=d416fe5" },
     { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=16db5a1" },
@@ -395,7 +395,7 @@ provides-extras = ["real", "sim", "dora", "robot-models", "test"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=ff10b20" },
+    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=ef90051" },
     { name = "matplotlib", specifier = ">=3.9" },
     { name = "mujoco", specifier = ">=3.11" },
     { name = "pytest", specifier = ">=8" },
@@ -403,7 +403,7 @@ dev = [
     { name = "robot-models-lib", extras = ["mujoco"], git = "https://github.com/zacharyyamaoka/robot_models?rev=d416fe5" },
 ]
 dev-public = [
-    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=ff10b20" },
+    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=ef90051" },
     { name = "matplotlib", specifier = ">=3.9" },
     { name = "mujoco", specifier = ">=3.11" },
     { name = "pytest", specifier = ">=8" },
@@ -674,7 +674,7 @@ wheels = [
 [[package]]
 name = "like-keras"
 version = "0.1.0"
-source = { git = "https://github.com/zacharyyamaoka/like_keras?rev=ff10b20#ff10b20cbfc611a6291a40b389e28a58c2fb1a46" }
+source = { git = "https://github.com/zacharyyamaoka/like_keras?rev=ef90051#ef90051db8207ab583a3dca88c73b4afbacd02e3" }
 
 [[package]]
 name = "markdown"
