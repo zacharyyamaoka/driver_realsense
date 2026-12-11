@@ -1,0 +1,165 @@
+"""``IdleRealSenseCamera``: a plugged RealSense as robot_models' camera outside (``CAMERA_RGBD``), read-only and idle.
+
+    from driver_realsense.idle import IdleRealSenseCamera
+    camera = IdleRealSenseCamera("RealSense D405 219323070276", serial="219323070276")   # the USB serial
+    camera.read()          # RgbdFrame with EMPTY (0 x 0) images: "connected, not streaming", identity in header.meta
+    camera.settings()      # CameraSettings from the options read idle (no stream); frame_rate None: nothing streams
+    camera.configure(...)  # ValueError: this part never writes
+
+What a plug-in owner serves (``driver_realsense_owner``; robot_drivers PEP 0006's default: "an owner started by a plug-in
+never sends commands on its own" and streams nothing heavy on launch). :class:`driver_realsense.part.RealSenseCameraPart`
+is the streaming part; this one never builds an ``rs.config`` or starts an ``rs.pipeline``.
+
+- **A read is a presence check, not a frame.** sysfs only: is a RealSense with this USB serial still enumerated. It
+  returns an ``RgbdFrame`` whose colour and depth images are 0 x 0, stamped now, ``header.meta["stream"] = "idle"``,
+  plus the camera's identity (port, USB serial, and once the SDK answered: RealSense serial, firmware). WHY an explicit
+  empty frame and not silence: RobotDx reads every component's ``current_state`` and reports a silent one as an error
+  (io-monitor ``component_subscriber.records_for``, ``NoPortValue``); a camera that is plugged and idle is not broken.
+  WHY not a single real frame: starting a stream holds the camera's nodes, which the rack recorder refuses to start
+  beside (diagnostics.py "Busy means hands off"), and pushes an ``RgbdConfig`` nobody asked for. Decision:
+  docs/peps/0004-a-plug-in-owner-serves-an-idle-camera.md.
+- **The SDK is touched only briefly, only when the camera is free.** Identity (first read, until it succeeds) and
+  ``settings()`` go through :mod:`driver_realsense.device` (``query_devices`` / sensors, no stream) after a holder check
+  (``camera_free_holders``) and inside the rack bus lock SHARED, bounded by ``timeout_s``; the SDK objects are dropped
+  before returning, so between those moments the owner holds no camera node. WHY the holder check is not on every read:
+  it scans every process's fds (about 0.85 s on bam-GPU, 1143 processes, 2026-12-11).
+- **A read fails** (``CameraUnavailable``) when the camera is no longer enumerated: the part's diagnostics then say
+  ``ReadFailed`` with why, as for any part.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+import numpy as np
+from robot_models.interfaces import camera as camera_contract
+from robot_models.interfaces.base import PartBase
+from robot_msgs.sensor import CameraInfo, CameraSettings, Image, RgbdFrame
+from robot_msgs.std import Header
+
+from .diagnostics import BusLockHeld, Environment, rack_bus_lock
+from .isp import COLOR_EXPOSURE_UNIT_S
+from .layout import IDENTIFY_TIMEOUT_S, _bounded, find_camera, gate, identify
+from .messages import META_PREFIX
+
+STEREO_EXPOSURE_UNIT_S = 1e-6  # the stereo module's exposure option is in microseconds (DepthConfig.exposure_us)
+
+
+class CameraUnavailable(RuntimeError):
+    """The camera is not enumerated, or another process holds it: nothing was opened."""
+
+
+def idle_frame(name: str, meta: dict[str, str], *, stamp: float | None = None) -> RgbdFrame:
+    """An RgbdFrame with no pixels: colour rgb8 0 x 0 x 3, depth 32FC1 0 x 0, ``meta["stream"] = "idle"``."""
+
+    header = Header(stamp=time.time() if stamp is None else stamp, frame_id=name, meta={"stream": "idle", **meta})
+    return RgbdFrame(color=Image(data=np.zeros((0, 0, 3), np.uint8), encoding="rgb8", header=header),
+                     depth=Image(data=np.zeros((0, 0), np.float32), encoding="32FC1", header=header), header=header)
+
+
+def idle_settings(values: dict[str, float], *, frame_id: str = "") -> CameraSettings:
+    """``{"color.gain": 64.0, "stereo.exposure": 33000.0, ...}`` (options read idle) -> robot_msgs CameraSettings (SI).
+
+    The colour sensor's options when it has one (a D435), else the stereo module's (a D405 has one module for both).
+    ``frame_rate`` is None: no stream is chosen while idle. Every option rides in ``header.meta`` as ``realsense.<key>``
+    (:data:`driver_realsense.messages.META_PREFIX`, the streaming part's spelling)."""
+
+    sensor = "color" if any(key.startswith("color.") for key in values) else "stereo"
+
+    def get(option: str) -> float | None:
+        return values.get(f"{sensor}.{option}")
+
+    exposure = get("exposure")
+    unit = COLOR_EXPOSURE_UNIT_S if sensor == "color" else STEREO_EXPOSURE_UNIT_S
+    auto_exposure, auto_white_balance = get("enable_auto_exposure"), get("enable_auto_white_balance")
+    return CameraSettings(
+        exposure_time=None if exposure is None else exposure * unit,
+        gain=get("gain"),
+        white_balance=get("white_balance"),
+        auto_exposure=None if auto_exposure is None else auto_exposure != 0.0,
+        auto_white_balance=None if auto_white_balance is None else auto_white_balance != 0.0,
+        frame_rate=None,
+        header=Header(stamp=time.time(), frame_id=frame_id,
+                      meta={f"{META_PREFIX}{key}": f"{value:g}" for key, value in sorted(values.items())}),
+    )
+
+
+class IdleRealSenseCamera(PartBase):
+    """``CAMERA_RGBD`` of one plugged RealSense, never streamed (module docstring). ``serial``: the USB descriptor
+    serial (the device key's). ``env``: where it looks (diagnostics.Environment; fakes in the tests)."""
+
+    settings_type = CameraSettings
+    kind = "rgbd"
+    simulated = False
+    # WHY only check_comms: reset is a hardware reset (a command) and identify reads a frame; an idle owner does neither
+    UTILITIES = tuple(utility for utility in camera_contract.UTILITIES if utility.name == "check_comms")
+
+    def __init__(self, name: str, *, serial: str, env: Environment | None = None,
+                 timeout_s: float = IDENTIFY_TIMEOUT_S) -> None:
+        super().__init__(name)
+        self.serial = serial
+        self.env = env if env is not None else Environment()
+        self.timeout_s = timeout_s
+        self.identity: dict[str, str] = {}  # what the SDK said, once it did
+        self.sdk_reads = 0  # how many times the SDK was asked (identity + settings); the tests hold it small
+
+    # ---- the stream: a presence check
+    def _present(self) -> Any:
+        camera = find_camera(self.serial, self.env)
+        if camera is None:
+            raise CameraUnavailable(f"no RealSense with USB serial {self.serial} is plugged in")
+        return camera
+
+    def _read(self) -> RgbdFrame:
+        camera = self._present()
+        if not self.identity:
+            self._try_identify(camera)
+        meta = {"usb_serial": camera.usb_serial, "usb_port": camera.port, "product_id": camera.product_id,
+                "model": camera.model, "usb_version": camera.usb_version, **self.identity}
+        return idle_frame(self.name, meta)
+
+    def _try_identify(self, camera: Any) -> None:
+        if gate(camera, self.serial, self.env):
+            return  # held by another process: hands off; the next read tries again
+        try:
+            self.sdk_reads += 1
+            self.identity = _bounded(lambda: identify(camera, self.env), self.timeout_s)
+        except (BusLockHeld, ImportError, LookupError, TimeoutError, RuntimeError):
+            return  # an identity not read yet is not a failed read: the camera is enumerated
+
+    def camera_info(self) -> CameraInfo | None:
+        """None: idle, no stream profile is chosen, so there are no intrinsics to report. WHY not raise: the component
+        counts a raise as a fault (an error diagnostics record on its first step, a logged refusal) for a camera that is
+        simply not streaming; None publishes nothing on ``camera_info``."""
+        return None
+
+    # ---- settings: read idle, never written
+    def _settings(self) -> CameraSettings:
+        camera = self._present()
+        refused = gate(camera, self.serial, self.env)
+        if refused:
+            raise CameraUnavailable(refused.removeprefix("not scanned: "))
+        self.sdk_reads += 1
+        return idle_settings(_bounded(lambda: self._read_options(camera), self.timeout_s), frame_id=self.name)
+
+    def _read_options(self, camera: Any) -> dict[str, float]:
+        from .device import open_device
+
+        with rack_bus_lock(self.env.lock_path, self.env.proc_root, shared=True):
+            device = open_device(camera.hardware_id if camera.usb_serial else camera.port, rs=self.env.load_sdk(),
+                                 sys_root=self.env.sys_root)
+            try:
+                return {reading.key: reading.value for reading in device.read_options() if reading.value is not None}
+            finally:
+                del device  # WHY: hold no SDK object (and so no camera node) between reads
+
+    def _apply(self, changes: dict[str, Any]) -> None:
+        raise ValueError(f"{self.name!r} is read-only: a plug-in owner never writes to the camera "
+                         "(robot_drivers PEP 0006); configure it through diagnostics' set_config")
+
+    def _reset(self) -> None:
+        raise ValueError(f"{self.name!r} is read-only: no reset")
+
+
+__all__ = ["CameraUnavailable", "IdleRealSenseCamera", "idle_frame", "idle_settings"]
