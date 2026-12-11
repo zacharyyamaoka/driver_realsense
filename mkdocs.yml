@@ -33,6 +33,8 @@ hooks:
   - tools/mkdocs_hooks/gallery_cards.py
 extra_css:
   - stylesheets/extra.css
+extra_javascript:
+  - javascripts/table-expand.js   # every table gets an expand-to-modal button (Zach 2026-12-10)
 markdown_extensions:
   - admonition
   - tables

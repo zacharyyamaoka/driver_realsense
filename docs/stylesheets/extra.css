@@ -54,3 +54,31 @@ p.mkd-glr-script-out {
 .mkd-glr-thumbcontainer a.internal { position: static !important; padding: 0 !important; }   /* title sits under the picture */
 .mkd-glr-thumbcontainer a.internal::after { content: ""; position: absolute; inset: 0; }        /* …and the whole card is the link */
 @media screen and (max-width: 44.9375em) { .mkd-glr-thumbcontainer { width: calc(100% - 0.8rem); } }
+
+/* Expand a table into a modal (docs/javascripts/table-expand.js). WHY (Zach 2026-12-10): wide tables were hard to read
+   in the page's narrow column. The button sits in the table's top-right corner; the dialog fills the screen and lets
+   long cells wrap. */
+.table-expand-host { position: relative; }
+.table-expand-button {
+  position: absolute; top: 0.3rem; right: 0.3rem; z-index: 1;
+  width: 1.6rem; height: 1.6rem; line-height: 1.6rem; padding: 0; font-size: 0.9rem; cursor: pointer;
+  color: var(--md-default-fg-color--light); background: var(--md-default-bg-color);
+  border: 1px solid var(--md-default-fg-color--lightest); border-radius: 0.3rem; opacity: 0.75;
+}
+.table-expand-button:hover { opacity: 1; color: var(--md-accent-fg-color); border-color: var(--md-accent-fg-color); }
+.table-expand-dialog {
+  width: 95vw; max-width: 95vw; height: 92vh; max-height: 92vh; padding: 0;
+  color: var(--md-default-fg-color); background: var(--md-default-bg-color);
+  border: 1px solid var(--md-default-fg-color--lightest); border-radius: 0.5rem;
+}
+.table-expand-dialog::backdrop { background: rgba(0, 0, 0, 0.55); }
+.table-expand-body { height: 100%; overflow: auto; padding: 2.2rem 1.2rem 1.2rem; box-sizing: border-box; }
+.table-expand-body table:not([class]) { display: table; width: 100%; font-size: 0.8rem; }
+.table-expand-close {
+  position: sticky; float: right; top: 0.4rem; margin: 0.4rem 0.6rem 0 0; z-index: 2;
+  font-size: 1.4rem; line-height: 1; cursor: pointer; color: var(--md-default-fg-color--light); background: none; border: 0;
+}
+.table-expand-close:hover { color: var(--md-accent-fg-color); }
+/* In the modal, long code cells (equations) wrap at spaces so every column fits the screen; names stay whole. */
+.table-expand-body table:not([class]) code { white-space: normal; word-break: normal; overflow-wrap: normal; }
+.table-expand-body table:not([class]) td { min-width: 8rem; }
