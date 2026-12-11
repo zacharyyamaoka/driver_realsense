@@ -242,9 +242,15 @@ class RealSenseDevice(_SensorOptions):
                     spec = OptionSpec(physical, rs_option.name, float(rng.min), float(rng.max), float(rng.step),
                                       float(rng.default), read_only=bool(sensor.is_option_read_only(rs_option)),
                                       verified=True, source=source)
-                    readings.append(OptionReading(key, spec, float(sensor.get_option(rs_option))))
                 except RuntimeError as error:
                     readings.append(OptionReading(key, None, None, f"{type(error).__name__}: {error}"))
+                    continue
+                # WHY the spec is kept when only the value fails: whether it is read-only (telemetry such as the D405's
+                # asic_temperature, unreadable idle) decides whether diagnostics warns (configuration_records)
+                try:
+                    readings.append(OptionReading(key, spec, float(sensor.get_option(rs_option))))
+                except RuntimeError as error:
+                    readings.append(OptionReading(key, spec, None, f"{type(error).__name__}: {error}"))
         return tuple(readings)
 
     def conf_reset(self, option: str | None = None) -> float | None:

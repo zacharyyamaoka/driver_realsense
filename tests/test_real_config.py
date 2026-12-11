@@ -343,3 +343,13 @@ def test_real_camera_idle_config_round_trip(serial, monkeypatch):
             camera.conf_set("depth.laser_power", before)
     finally:
         camera.conf_set(key, original)
+
+
+def test_telemetry_the_sdk_will_not_read_idle_is_a_value_not_a_warn(host, contract):
+    # the real D405 130523071221 (2026-12-11): it lists stereo.asic_temperature, then "object doesn't support option"
+    sdk, _, _ = two_cameras(host, fail_get=("asic_temperature",))
+    records = diagnostics.diagnose("042222070792B", env=v02(host, sdk))
+    assert_contract(contract, records)
+    status = next(r for r in records if r["record"] == "status" and r["name"].endswith("configuration"))
+    assert status["level"] == "ok", status
+    assert any(value["key"].startswith("not read idle") and "asic_temperature" in value["key"] for value in status["values"])

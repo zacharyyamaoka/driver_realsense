@@ -1362,10 +1362,16 @@ def configuration_records(
         why = view.config_message or view.message or "the SDK was not asked"
         return [status("configuration", UNKNOWN, f"options not read: {why}", code=code)]
     source = f"driver_realsense idle read of {serial or camera.label} (no stream)"
-    settings = [reading for reading in view.config if reading.spec is not None and not reading.spec.read_only]
-    unreadable = [reading for reading in view.config if reading.error]
+    settings = [reading for reading in view.config if reading.spec is not None and not reading.spec.read_only
+                and not reading.error]
+    # WHY only a writable setting warns (2026-12-11, the real D405 130523071221): the D405 lists stereo.asic_temperature
+    # but its get_option says "object doesn't support option Asic Temperature" while idle. A read-only reading (telemetry)
+    # the SDK will not give idle is not a settings problem; it stays visible as a value, never a warn.
+    unreadable = [reading for reading in view.config if reading.error and reading.spec is not None and not reading.spec.read_only]
+    telemetry = [reading for reading in view.config if reading.error and reading not in unreadable]
     records = [config_record(path, reading, now=now, source=source) for reading in settings]
     values = [("settings", len(settings)), ("read_only", sum(1 for r in view.config if r.spec and r.spec.read_only))]
+    values += [(f"not read idle {reading.key}", reading.error) for reading in telemetry]
     if unreadable:
         names = ", ".join(reading.key for reading in unreadable)
         message = f"{len(settings)} settings read idle (no stream); the SDK would not read {names}"
@@ -1738,7 +1744,7 @@ def config_write(
     records = [
         config_record(path, reading, now=now, source=source)
         for reading in readings
-        if reading.spec is not None and not reading.spec.read_only
+        if reading.spec is not None and not reading.spec.read_only and not reading.error
     ]
     if key:
         asked = number if action == "set_config" else "default"
