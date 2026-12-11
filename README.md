@@ -222,9 +222,9 @@ One record per real decision, in [`docs/peps/`](docs/peps/) (newest first; all o
 [docs site](https://zacharyyamaoka.github.io/driver_realsense/peps/)).
 
 <!-- package-graph:decisions — generated from docs/peps frontmatter by tools/package_graph.py -->
+- [0004 · A plug-in owner serves an idle camera: an empty frame, options read idle, no stream](docs/peps/0004-a-plug-in-owner-serves-an-idle-camera.md) — accepted, 2026-12-11
 - [0003 · The twin is a firmware twin with a pure step core; its physics is a model + scene owned by robot_models](docs/peps/0003-firmware-twin-pure-core-plant-plug.md) — accepted, 2026-12-10
 - [0002 · conf_set snaps to the step host-side and refuses out-of-range, on both backends](docs/peps/0002-conf-set-snaps-host-side-and-refuses-out-of-range.md) — accepted, 2026-12-10
-- [0001 · driver-realsense follows the package standard (package_template)](docs/peps/0001-adopt-the-package-standard.md) — accepted, 2026-12-10
 <!-- /package-graph:decisions -->
 
 ## Built on
