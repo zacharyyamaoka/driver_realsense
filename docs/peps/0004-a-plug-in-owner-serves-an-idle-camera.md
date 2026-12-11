@@ -54,8 +54,9 @@ launcher builds `robot_drivers.component(from_device(device))` and serves it (PE
 things? That feels a bit verbose"):** the first version (36c63a3) shipped a `driver_realsense_owner` package (builder,
 socket links, signals, refusal). It is removed: naming, serving, stop and replace are the launcher's, for every driver.
 What the generic path needs from the launcher, sent to it: name the contract (`camera/rgbd`) instead of detecting it
-from `settings()` (an SDK read at build time), and pass a heartbeat-only diagnostics spec (`robot_diagnostics.Diagnostics()`)
-for read-only plug-in parts: the stock `RgbdCameraDiagnostics` rate an idle camera on frame rate.
+from `settings()` (an SDK read at build time). No diagnostics override: robot_diagnostics 8aa97cb judges a camera's
+frame rate only while it streams (`meta["stream"] == "idle"` reads ok), so the stock `RgbdCameraDiagnostics` serve an
+idle camera and a slow streaming one still warns (the launcher declined per-runner overrides for that reason).
 
 WHY the holder check is not on every read: `scan_holders` reads every process's fds, about 0.85 s on bam-GPU (1143
 processes, 2026-12-11).
@@ -68,6 +69,6 @@ processes, 2026-12-11).
 - Frames on demand (a client asks the owner to stream) is the next rung; it needs a lease and a write path, not here.
 - Blocked outside this package (2026-12-11): like_keras 7f7c62a / main 21eb8a8 cannot carry a robot_msgs `Image` over
   the wire (ndarray fields travel as flat float64), so RobotDx's attach fails the whole device (`OwnerUnreadable`).
-  A like_keras shaped-array fix is in flight (uncommitted in the main checkout): at 14:35 it crashed on a zero-size
+  Fixed by like_keras A76 (ff10b20) + robot_msgs 16db5a1, pinned here; the fix was in flight (uncommitted in the main checkout): at 14:35 it crashed on a zero-size
   array (the idle frame); by 15:00 the idle frame crossed (tests/test_component.py's strict xfail XPASSes in robot_drivers'
   env, which uses that checkout). Without `current_state`, RobotDx's attach read owner ok + component diagnostics ok.

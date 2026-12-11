@@ -89,11 +89,11 @@ def test_robot_driver_toml_names_from_device_on_every_match():
 
 
 # ----- the component: the three standard ports, read-only and idle --------------------------------
-def test_the_component_publishes_an_idle_state_the_config_and_a_diagnostics_record(host):
-    from robot_diagnostics import Diagnostics
-
+def test_the_stock_component_publishes_an_idle_state_the_config_and_ok_diagnostics(host):
+    # WHY no dx override: robot_diagnostics 8aa97cb judges frame rate only while streaming (meta["stream"] == "idle" is ok);
+    # the launcher serves the stock spec so a streaming-but-slow camera still warns
     sdk, env = one_d405(host)
-    component = wrap(from_device(CAMERA_A["usb_serial"], env=env), dx=Diagnostics())
+    component = wrap(from_device(CAMERA_A["usb_serial"], env=env))
     component.activate()
     out = component.update()
     for _ in range(3):
@@ -104,7 +104,8 @@ def test_the_component_publishes_an_idle_state_the_config_and_a_diagnostics_reco
     assert state.header.meta["serial_number"] == CAMERA_A["realsense_serial"]
     config = component.state.current_config
     assert config.gain == 16.0 and config.frame_rate is None
-    assert out.diagnostics is None or out.diagnostics.level in ("ok", "warn")
+    record = component.diagnose_now(component.dx_clock())
+    assert record is None or record.level == "ok", record
     assert sdk.pipelines == 0
     assert all(sensor.writes == [] for sensor in sdk.devices[0].query_sensors())
 
@@ -129,13 +130,12 @@ def served(host):
     import os
 
     import like_keras as lk
-    from robot_diagnostics import Diagnostics
 
     run = Path(tempfile.mkdtemp(prefix="rsc-"))
     old = os.environ.get("XDG_RUNTIME_DIR")
     os.environ["XDG_RUNTIME_DIR"] = str(run)
     sdk, env = one_d405(host)
-    component = wrap(from_device(CAMERA_A["usb_serial"], env=env), dx=Diagnostics())
+    component = wrap(from_device(CAMERA_A["usb_serial"], env=env))
     system = lk.System("realsense_219323070276")
     system.add(component, "self")
     system.expose(**{f"self__{port}": getattr(component.o, port)
@@ -187,10 +187,8 @@ def test_a_client_reads_the_config_and_ok_diagnostics_over_like_keras(served):
     assert sdk.pipelines == 0
 
 
-@pytest.mark.xfail(strict=True, reason="like_keras 7f7c62a (and main 21eb8a8) sends an ndarray field as flat float64, so "
-                   "a robot_msgs Image fails to decode at the client (rgb8 needs uint8); a like_keras shaped-array fix is "
-                   "in flight. Strict: when it lands this XPASSes, so drop the mark and bump the like-keras pin.")
 def test_the_idle_frame_reaches_a_client(served):
+    # like_keras A76 (ff10b20) + robot_msgs 16db5a1: Image.data travels with its dtype and shape, a 0 x 0 one too
     address, _ = served
     state = read_ports(address, ["self__current_state"])["self__current_state"]
     assert state.header.meta["stream"] == "idle" and state.data.shape == (0, 0, 3)
