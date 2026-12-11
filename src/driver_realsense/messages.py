@@ -129,9 +129,9 @@ def from_rgbd_frame(frame: Any) -> RgbdFrame:
 
 
 def contract() -> Any:
-    """The outside this driver's types map onto: robot_models ``CAMERA_RGBD`` (needs the ``robot-models`` extra)."""
+    """The outside this driver's types map onto: robot_drivers ``CAMERA_RGBD`` (robot_models PEP 0014 moved the outsides)."""
 
-    from robot_models.interfaces import CAMERA_RGBD
+    from robot_drivers import CAMERA_RGBD
 
     return CAMERA_RGBD
 

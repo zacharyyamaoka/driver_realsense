@@ -25,7 +25,7 @@ from __future__ import annotations
 from dataclasses import fields
 from typing import Any
 
-from robot_models.interfaces import camera as camera_contract
+from robot_drivers import camera as camera_contract  # robot_models PEP 0014: the outsides moved
 from robot_models.interfaces.base import PartBase
 from robot_msgs.sensor import CameraInfo, CameraSettings, RgbdFrame
 from robot_msgs.std import Header

@@ -15,7 +15,10 @@ requires-python = ">=3.12"
 # WHY robot-models-lib at runtime (2026-12-10, PEP 0008 the burger): the firmware twin develops what robot_models'
 # camera model sees (PinholeCameraModel + a Scene), and part.py is robot_models' CAMERA_RGBD outside. robot_models'
 # core is numpy + robot_msgs too (its own tests/test_import_direction.py holds that), so this adds no heavy dependency.
-dependencies = ["numpy>=1.26", "robot-msgs>=0.34.0", "robot-models-lib>=0.9.0"]
+# WHY robot-drivers (2026-12-11, as driver_moteus): robot_models PEP 0014 moved the part OUTSIDES (the CAMERA_RGBD
+# contract, conformance, the driver rulers) to robot_drivers; robot_models >= 0.11 keeps only the inside. And the launcher
+# imports robot_drivers in the camera's own env: the plugged D405 crashed on robot_models 0.9.2 (no SteppedSwitch).
+dependencies = ["numpy>=1.26", "robot-msgs>=0.36.0", "robot-models-lib>=0.12.1", "robot-drivers>=0.1.0"]
 
 [project.optional-dependencies]
 # WHY pinned (PEP 0008 §3): the vendor SDK is a pinned dependency, so a vendor update is a version bump plus the
@@ -24,16 +27,17 @@ real = ["pyrealsense2==2.58.3.10794"]
 # WHY robot_models' mujoco extra (PEP 0008): the twin's MuJoCo scene is robot_models' MujocoWorld + MujocoScene
 # (OpenGL when a context exists, e.g. MUJOCO_GL=egl, else a threaded CPU ray cast); this driver keeps only the packaged
 # sort cell and its clock (mujoco_scene.py).
-sim = ["robot-models-lib[mujoco]>=0.9.0"]
+sim = ["robot-models-lib[mujoco]>=0.12.1", "mujoco>=3.11"]
 dora = ["dora-rs==0.5.0", "pyarrow>=15"]
 # WHY kept (empty of anything new): robot_models is a runtime dependency since 0.6.0; `--extra robot-models` in older
 # commands keeps working.
-robot-models = ["robot-models-lib>=0.9.0"]
+robot-models = ["robot-models-lib>=0.12.1"]
 test = [
     "pytest>=8",
     "pyrealsense2==2.58.3.10794",
     "imageio>=2.34",
-    "robot-models-lib[mujoco]>=0.9.0",
+    "robot-models-lib[mujoco]>=0.12.1",
+    "mujoco>=3.11",
 ]
 
 [project.scripts]
@@ -49,7 +53,7 @@ realsense = "driver_realsense"
 # WHY matplotlib in dev too: tests run the gallery examples (tests/test_like_keras_example.py), which end in a figure.
 # WHY two groups: robot-components is private, so CI without the DEPS_READ_TOKEN secret installs dev-public alone
 # (docs.yml); dev is dev-public plus robot-components, what `uv run --group dev` and every local run use.
-dev-public = ["pytest>=8", "like-keras", "robot-models-lib[mujoco]>=0.9.0", "matplotlib>=3.9"]
+dev-public = ["pytest>=8", "like-keras", "robot-models-lib[mujoco]>=0.12.1", "mujoco>=3.11", "matplotlib>=3.9"]
 dev = [{include-group = "dev-public"}, "robot-components"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
 docs = [
@@ -82,10 +86,15 @@ markers = [
 override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@16db5a1",
                          "like-keras @ git+https://github.com/zacharyyamaoka/like_keras@ff10b20",
                          "robot-diagnostics @ git+https://github.com/zacharyyamaoka/robot_diagnostics@8aa97cb",
-                         "robot-state-machine @ git+https://github.com/zacharyyamaoka/robot_state_machine@499fcad"]
+                         "robot-state-machine @ git+https://github.com/zacharyyamaoka/robot_state_machine@499fcad",
+                         # WHY robot-models-lib too (2026-12-11, as driver_moteus): robot_drivers' own sources are local
+                         # paths. The override replaces the requirement extras and all, so mujoco is named beside each
+                         # robot-models-lib[mujoco] below.
+                         "robot-models-lib @ git+https://github.com/zacharyyamaoka/robot_models@d416fe5"]
 
 [tool.uv.sources]
 robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "16db5a1" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
-robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "0dc1732" }  # WHY git: as above (0.9.2: a fixed camera's ray cast keeps the static geoms' cast; 0.9.1: renders a MuJoCo scene's palette, float32 stored once, both byte-identical; 0.9.0: inner contracts are typed signatures, PEP 0013 there)
+robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "d416fe5" }  # WHY git: as above (0.12.1: robot_drivers main needs >=0.11 (ideal.py imports SteppedSwitch; the launched D405 crashed on 0.9.2, 2026-12-11); 0.9.2: a fixed camera's ray cast keeps the static geoms' cast; 0.9.1: renders a MuJoCo scene's palette, float32 stored once, both byte-identical; 0.9.0: inner contracts are typed signatures, PEP 0013 there)
+robot-drivers = { git = "https://github.com/zacharyyamaoka/robot_drivers", rev = "a0f43a9" }  # same WHY git; the outsides (robot_models PEP 0014)
 like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "ff10b20" }  # WHY git: as above; dev group only
 robot-components = { git = "https://github.com/zacharyyamaoka/robot_components", rev = "d0d32c2" }  # dev only (D3); private: CI needs a read token to fetch it
