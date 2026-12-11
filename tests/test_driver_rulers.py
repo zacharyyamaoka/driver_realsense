@@ -11,9 +11,11 @@ What pytest collects from it, for this driver:
 - ``test_a_twin_that_ignores_commands_fails_conformance``: a twin whose firmware never acts on a command
   (``FirmwareTwin.send``, the one door to ``firmware_twin.step``, replaced by a no-op) fails an acting check.
 - ``test_inner_model_conformance[<check>]`` and ``test_an_inner_model_that_ignores_commands_fails_conformance``:
-  robot_models' ``CAMERA_MODEL`` conformance suite on the physics behind the twin, the part the twin itself commands
-  (``FirmwareTwin.model_part``: ``CameraCommand`` in, robot_msgs ``RgbdFrame`` out; robot_models PEP 0011), and that
-  part made to ignore its commands held red.
+  robot_models' ``CAMERA_MODEL`` conformance suite on the physics behind the twin as a part (``FirmwareTwin.model_part``:
+  ``CameraSettings`` + pose in, robot_msgs ``RgbdFrame`` out; robot_models PEP 0011), and that part made to ignore its
+  commands held red. The twin itself calls the same physics through the stepped ``camera_model`` signature
+  (``FirmwareTwin.sensor_model``, robot_models PEP 0013); robot_models' model rulers judge that in
+  ``tests/test_stepped_sensor.py``.
 
 WHY the twin's scene is robot_models' ``IdealScene`` here: the rulers judge the firmware and the outside, not a
 world; the test card is the cheapest scene that still develops a real frame (and needs no MuJoCo).

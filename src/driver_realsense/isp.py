@@ -179,7 +179,7 @@ def color_pipeline(
     values through the same pure pipeline.
 
     The firmware twin does not call this: its sensor stage is robot_models' camera model behind the
-    ``CAMERA_MODEL`` inner seam (physics), and it develops the frame it reads with :func:`develop_color`
+    ``camera_model`` inner seam (physics), and it develops the frame it reads with :func:`develop_color`
     (the firmware). This composition stays the ISP's own reference, as one pure function.
     """
 

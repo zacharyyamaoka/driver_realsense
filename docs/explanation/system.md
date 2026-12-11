@@ -8,7 +8,7 @@ flowchart LR
   config([RealsenseConfig / ConfSet]) --> driver{{one API: start, capture, conf_get / conf_set}}
   driver --> real[RealSenseCamera<br/>pyrealsense2]
   driver --> fw[FirmwareTwin<br/>step: option table, couplings, refusals<br/>auto_step: onboard AE / AWB<br/>isp: develop pixels]
-  fw -- "inner seam CAMERA_MODEL<br/>CameraCommand: exposure, gain, pose" --> physics[(robot_models physics<br/>model: PinholeCameraModel<br/>scene: IdealScene / MujocoScene over a MujocoWorld)]
+  fw -- "inner seam: camera_model signature<br/>sensor(CameraSettings, pose, dt_s)" --> physics[(robot_models physics<br/>model: PinholeCameraModel<br/>scene: IdealScene / MujocoScene over a MujocoWorld)]
   physics -. "robot_msgs RgbdFrame<br/>linear colour 32FC3 + depth 32FC1" .-> fw
   part[RealSenseCameraPart<br/>robot_models CAMERA_RGBD outside] --> driver
   lk[like_keras part_component · RobotDx · your code] --> part

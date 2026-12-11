@@ -4,8 +4,8 @@ The physics moved to robot_models (docs/peps/0008, Zach, 2026-12-10: "a twin cop
 physics"): a MuJoCo world is robot_models' :class:`~robot_models.mujoco_world.MujocoWorld`, and what a camera sees in
 it is :class:`~robot_models.mujoco_world.MujocoScene` (robot_models >= 0.7.0: OpenGL when a context can be made, e.g.
 ``MUJOCO_GL=egl``, else a threaded CPU ray cast that needs no GL and runs in the device-free sandbox; both place the
-world before every look). The firmware twin develops the ``RgbdFrame`` robot_models' ``CAMERA_MODEL`` part renders
-from this scene (robot_models PEP 0011, the inner seam); it never draws.
+world before every look). The firmware twin develops the ``RgbdFrame`` its stepped camera model renders from this
+scene (robot_models PEP 0011 / 0013, the inner seam: the ``camera_model`` signature); it never draws.
 
 What stays here, because robot_models has no equivalent (each is a few lines):
 

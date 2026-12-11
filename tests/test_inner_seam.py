@@ -2,8 +2,9 @@
 
 WHY (Zach, 2026-12-10: "just like there is the contract between the outside world and the model there is a contract
 between the driver and the physics model. That allows us to just switch in and out the model and the driver doesn't
-care"): the twin commands a robot_msgs ``CameraCommand`` (the exposure the firmware chose, the camera pose) and reads a
-robot_msgs ``RgbdFrame`` (linear float colour + metric depth); it never calls the model's ``render`` itself. Its ISP,
+care"): the twin calls its camera model with a robot_msgs ``CameraSettings`` (the exposure the firmware chose) and the
+camera pose as two ports (robot_models PEP 0013, 2026-12-10: the 0.8.0 ``CameraCommand`` bundle is deprecated; this file
+follows that rename, every assertion kept) and reads a robot_msgs ``RgbdFrame`` (linear float colour + metric depth); it never calls the model's ``render`` itself. Its ISP,
 AE / AWB and depth processing stay in the twin (software). Frames are byte-identical to the direct-render path
 (tests/test_isp_parity.py, unedited, holds the ISP; :func:`test_frames_match_the_direct_render_path` holds the seam).
 """
@@ -14,25 +15,26 @@ import numpy as np
 import pytest
 from robot_models.interfaces.camera_model import CAMERA_MODEL, CameraModelBehindContract, CameraModelPart
 from robot_models.sensors.camera_model import PinholeCameraModel
-from robot_msgs.sensor import CameraCommand, CameraInfo, RgbdFrame
+from robot_msgs.sensor import CameraInfo, CameraSettings, RgbdFrame
 
 from driver_realsense import IdealScene, RgbdConfig, isp
 from driver_realsense.firmware_twin import FirmwareTwin, auto_step, frame_exposure, sensor_settings
 from driver_realsense.noise_ahead import NoiseAhead
+from driver_realsense.sensor_model import PinholeSensor
 
 
 @pytest.fixture
-def commands(monkeypatch) -> list[CameraCommand]:
-    """Every command any CAMERA_MODEL part receives, in order."""
+def commands(monkeypatch) -> list[tuple[CameraSettings, object]]:
+    """Every (settings, pose) any camera model the twin holds receives, in order."""
 
-    seen: list[CameraCommand] = []
-    original = CameraModelBehindContract.command
+    seen: list[tuple[CameraSettings, object]] = []
+    original = PinholeSensor.__call__
 
-    def recording(self, command):
-        seen.append(command)
-        return original(self, command)
+    def recording(self, settings, pose, /, *, dt_s):
+        seen.append((settings, pose))
+        return original(self, settings, pose, dt_s=dt_s)
 
-    monkeypatch.setattr(CameraModelBehindContract, "command", recording)
+    monkeypatch.setattr(PinholeSensor, "__call__", recording)
     return seen
 
 
@@ -58,7 +60,8 @@ def test_each_frame_is_one_camera_command_at_the_firmwares_exposure_and_gain(com
     original_render = PinholeCameraModel.render
 
     def render(self, scene, settings, camera_pose=None):
-        inside = any(frame.f_code.co_name == "_render" for frame in _stack())
+        inside = any(frame.f_code.co_name == "__call__" and isinstance(frame.f_locals.get("self"), PinholeSensor)
+                     for frame in _stack())
         if not inside:
             rendered_outside_a_part.append(settings)
         return original_render(self, scene, settings, camera_pose)
@@ -71,10 +74,10 @@ def test_each_frame_is_one_camera_command_at_the_firmwares_exposure_and_gain(com
         expected.append(sensor_settings(frame_exposure(twin.state, twin.state.config.color), config.color.gain))
         twin._develop(twin.state.config, twin.scene, timestamp_s=0.0)
     twin.stop()
-    assert len(commands) == 4, "one CameraCommand per frame"
-    assert all(isinstance(command, CameraCommand) and command.pose is None for command in commands)
-    assert [command.settings for command in commands] == expected
-    assert rendered_outside_a_part == [], "the twin never renders the model itself; the part does"
+    assert len(commands) == 4, "one camera model call per frame"
+    assert all(isinstance(settings, CameraSettings) and pose is None for settings, pose in commands)
+    assert [settings for settings, _ in commands] == expected
+    assert rendered_outside_a_part == [], "the twin never renders the model itself; the camera model does"
 
 
 def _stack():

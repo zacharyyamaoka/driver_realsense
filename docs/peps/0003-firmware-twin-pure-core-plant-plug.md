@@ -14,6 +14,22 @@ tags: [decision]
 
 # 0003 · The twin is a firmware twin with a pure step core; its physics is a model + scene owned by robot_models
 
+> **Amended 2026-12-10 (latest), with robot_models PEP 0013 (a contract is a typed function signature).** Zach: the
+> inside is "a plain function or callable, something going in and something coming out", stepped (we drive `dt_s`) or
+> free-running. The twin no longer commands a `CAMERA_MODEL` part with a `CameraCommand` bundle (deprecated in
+> robot_msgs 0.34.0): each frame it calls a stepped camera model, `sensor(settings, pose, dt_s=1/fps) -> RgbdFrame`,
+> the `camera_model` signature, with the firmware's `CameraSettings` and `pose=None` as two ports
+> (`FirmwareTwin.sensor_model(width, height)`). The model is `sensor_model.PinholeSensor`, robot_models'
+> `SteppedCamera` holding the twin's whole `PinholeCameraModel`: `SteppedCamera` alone rebuilds its pinhole from
+> `CameraInfo`, which carries no exposure response, so frames would move. One sensor per twin scene, rebuilt when the
+> optics change; a snapshot scene gets its own; `hardware_reset()` resets its clock. robot_models' model rulers
+> (`ModelCase`, `run_model_case`) pass it and fail one that ignores its exposure (`tests/test_stepped_sensor.py`);
+> `model_part` stays as the same physics behind `CAMERA_MODEL` for `DriverSpec(inner=...)`. `tests/test_inner_seam.py`
+> follows the rename (it recorded `CameraCommand`s; it now records the `(settings, pose)` calls, every assertion kept).
+> No frame byte moved (`tests/test_isp_parity.py` unedited; the sensor matches the part pixel for pixel). Cost,
+> interleaved at load 33: 22.5 ms CPU / 14.6 ms wall per frame stepped vs 22.4 / 15.0 through the part (within
+> noise); `capture()` 30.1 fps at 30 configured. Pins: robot_models 0.9.0 @ 241e248, robot_msgs 0.34.0 @ c55e861.
+
 > **Amended 2026-12-10 (later), with robot_models PEP 0011 (the inner seam).** Zach: "just like there is the contract
 > between the outside world and the model there is a contract between the driver and the physics model. That allows
 > us to just switch in and out the model and the driver doesn't care". The twin no longer calls

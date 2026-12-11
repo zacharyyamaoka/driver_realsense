@@ -14,10 +14,13 @@ plugged in as two things: the **model** (``model=``, a ``robot_models.sensors.ca
 intrinsics, the lens distortion and the sensor's exposure response) and the **scene** (``scene=``, a robot_models
 ``Scene``: ``IdealScene``, the test card, or ``MujocoScene`` over a ``MujocoWorld``; the packaged sort cell is
 :class:`driver_realsense.mujoco_scene.OwnedMujocoScene`). The twin never draws and never calls the model: it talks to
-them through robot_models' inner seam, ``CAMERA_MODEL`` (robot_models PEP 0011, Zach, 2026-12-10: "just like there is
-the contract between the outside world and the model there is a contract between the driver and the physics model").
-Each frame it commands a robot_msgs ``CameraCommand`` (the exposure and gain the firmware chose, the scene's own camera
-pose) and reads a robot_msgs ``RgbdFrame`` (linear float colour, metric depth); its ISP develops that.
+them through robot_models' inner seam, the ``camera_model`` signature (robot_models PEP 0011 and 0013, Zach,
+2026-12-10: "just like there is the contract between the outside world and the model there is a contract between the
+driver and the physics model"; the inside is "a plain function or callable, something going in and something coming
+out"). Each frame it calls a stepped camera model, :class:`~driver_realsense.sensor_model.PinholeSensor`, as
+``sensor(settings, pose, dt_s=1/fps)``: the exposure and gain the firmware chose (robot_msgs ``CameraSettings``) and the
+scene's own camera pose (``None``) as two ports, a robot_msgs ``RgbdFrame`` (linear float colour, metric depth) out;
+its ISP develops that.
 
 The contract is the data types (Zach, same day: "the contract than is just like the data types that the driver needs
 to accept and produce?"):
@@ -62,10 +65,11 @@ from typing import Any
 import numpy as np
 from robot_models.interfaces.camera_model import CameraModelBehindContract, camera_model_part
 from robot_models.sensors.camera_model import PinholeCameraModel, Scene
-from robot_msgs.sensor import CameraCommand, CameraSettings
+from robot_msgs.sensor import CameraSettings
 
 from . import isp
 from .noise_ahead import NoiseAhead
+from .sensor_model import PinholeSensor
 from .options import (
     OptionAmbiguousError,
     OptionError,
@@ -454,9 +458,10 @@ class FirmwareTwin:
     Thin: every decision is :func:`step` / :func:`auto_step`, sent through :meth:`send`; this class owns only the
     model, the scene, the frame clock and the noise generator. ``state`` is the current :class:`FirmwareState`.
 
-    The model and the scene are reached only through robot_models' ``CAMERA_MODEL`` part (:meth:`model_part`): a
-    ``CameraCommand`` in, a robot_msgs ``RgbdFrame`` out, the optics as ``CameraInfo``. Swap the model behind that
-    part and the firmware does not change.
+    The model and the scene are reached only through robot_models' ``camera_model`` signature (:meth:`sensor_model`,
+    a stepped :class:`~driver_realsense.sensor_model.PinholeSensor`): ``CameraSettings`` and a pose in, a robot_msgs
+    ``RgbdFrame`` out, the optics as ``CameraInfo``. Swap the model behind that signature and the firmware does not
+    change. :meth:`model_part` is the same physics as robot_models' ``CAMERA_MODEL`` part, for its part rulers.
     """
 
     def __init__(self, scene: Scene | None = None, *, model: PinholeCameraModel | str | None = None,
@@ -488,7 +493,8 @@ class FirmwareTwin:
         self._noise = NoiseAhead(self._rng)
         self._sim_time_s = 0.0
         self._next_due_s: float | None = None
-        self._model_part: CameraModelBehindContract | None = None  # the inner seam over self.scene, built on first use
+        self._sensor: PinholeSensor | None = None  # the inner seam over self.scene, built on first use
+        self._model_part: CameraModelBehindContract | None = None  # the same physics as a CAMERA_MODEL part (rulers)
 
     @property
     def product(self) -> str:
@@ -519,9 +525,26 @@ class FirmwareTwin:
             return own_lens(width, height, exposure_response=D435_EXPOSURE_RESPONSE)
         return PinholeCameraModel.ideal(width, height, exposure_response=D435_EXPOSURE_RESPONSE)
 
+    def sensor_model(self, width: int, height: int, scene: Scene | None = None) -> PinholeSensor:
+        """The physics behind the firmware: robot_models' ``camera_model`` signature in stepped mode, a
+        :class:`~driver_realsense.sensor_model.PinholeSensor` rendering ``self.optics(width, height)`` of ``scene``
+        (default the twin's own). The one door from the firmware to the model: ``sensor(settings, None, dt_s=...)``.
+
+        One sensor per twin over its own scene, kept frame to frame and rebuilt when the optics change (a new stream
+        size, a ``model=`` swap); a snapshot's scene (``at(snapshot)``) gets a fresh one and leaves the kept one alone.
+        """
+
+        optics = self.optics(width, height)
+        if scene is not None and scene is not self.scene:
+            return PinholeSensor.of(optics, scene)
+        if self._sensor is None or self._sensor.model != optics:
+            self._sensor = PinholeSensor.of(optics, self.scene)
+        return self._sensor
+
     def model_part(self, width: int, height: int, scene: Scene | None = None) -> CameraModelBehindContract:
-        """The physics behind the firmware as robot_models' ``CAMERA_MODEL`` part: ``self.optics(width, height)``
-        looking at ``scene`` (default the twin's own). The one door from the firmware to the model.
+        """The same physics as :meth:`sensor_model`, as robot_models' ``CAMERA_MODEL`` part: ``self.optics(width,
+        height)`` looking at ``scene`` (default the twin's own). WHY kept: robot_models' part rulers
+        (``DriverSpec(inner=)``) judge a part; the twin itself calls :meth:`sensor_model` (robot_models PEP 0013).
 
         One part per twin over its own scene, kept frame to frame; a new stream size reconfigures its optics with
         ``CameraInfo`` (``configure``), as a firmware would push a new readout. A snapshot's scene (``at(snapshot)``)
@@ -570,6 +593,8 @@ class FirmwareTwin:
 
         self._noise.stop()
         self.send(HardwareReset())
+        if self._sensor is not None:
+            self._sensor.reset()
         reset = getattr(self.scene, "reset", None)
         if callable(reset):
             reset()
@@ -615,21 +640,21 @@ class FirmwareTwin:
         return self._develop(config, at(snapshot), timestamp_s=snapshot.time_s)
 
     def _develop(self, config: RgbdConfig, scene: Any, *, timestamp_s: float) -> RgbdFrame:
-        """One frame: the firmware commands robot_models' camera model through the inner seam (``CAMERA_MODEL``: a
-        ``CameraCommand`` at the exposure and gain it chose) and reads the ideal sensor's ``RgbdFrame`` (physics),
-        then the modeled ISP develops it (firmware). The one place a frame is made."""
+        """One frame: the firmware calls robot_models' camera model through the inner seam (the ``camera_model``
+        signature: the ``CameraSettings`` at the exposure and gain it chose, and the pose, one frame period on) and
+        gets the ideal sensor's ``RgbdFrame`` (physics), then the modeled ISP develops it (firmware). The one place a
+        frame is made."""
 
         color = config.color
-        part = self.model_part(color.width, color.height, scene)
+        camera = self.sensor_model(color.width, color.height, scene)
         exposure = frame_exposure(self.state, color)
         # WHY pose=None: a RealSense has no gimbal; the scene's own camera (a fixed or calibrated mount) is the pose.
-        part.command(CameraCommand(settings=sensor_settings(exposure, color.gain)))
-        sensor = part.read()
+        sensor = camera(sensor_settings(exposure, color.gain), None, dt_s=1.0 / color.fps)
         sensor_linear = sensor.color.data  # 32FC3, linear, read-only: the ISP never writes its input
         self.state, exposure, white_balance_k = auto_step(self.state, sensor_linear, color)
         noise = self._noise.frame_noise(color.height, color.width)  # drawn ahead, on the worker (noise_ahead.py)
         rgb = isp.develop_color(sensor_linear, color, white_balance_k=white_balance_k, rng=noise)
-        depth_m = isp.depth_pipeline(sensor.depth.data, config.depth, part.model.fx, rng=noise)  # 32FC1, copied once
+        depth_m = isp.depth_pipeline(sensor.depth.data, config.depth, camera.model.fx, rng=noise)  # 32FC1, copied once
         if not noise.used_up:
             raise RuntimeError("the ISP drew less noise than one frame holds: the drawn-ahead stream would drift")
         self.state = replace(self.state, frame_number=self.state.frame_number + 1)

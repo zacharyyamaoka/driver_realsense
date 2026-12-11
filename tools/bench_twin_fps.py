@@ -3,8 +3,9 @@
     env -u VIRTUAL_ENV uv run --project /home/bam/driver_realsense --group dev python /home/bam/driver_realsense/tools/bench_twin_fps.py
 
 WHY (2026-12-10, the inner seam, robot_models PEP 0011): the twin moved from calling ``model.render(scene, settings)``
-to commanding robot_models' ``CAMERA_MODEL`` part (``CameraCommand`` in, robot_msgs ``RgbdFrame`` out). This measures
-what that costs a frame, the same way before and after:
+to commanding robot_models' ``CAMERA_MODEL`` part (``CameraCommand`` in, robot_msgs ``RgbdFrame`` out), then (robot_models
+0.9.0, PEP 0013) to calling the stepped ``camera_model`` signature (``PinholeSensor(settings, pose, dt_s)``). This
+measures what that costs a frame, the same way before and after:
 
 - ``develop``: ``FirmwareTwin._develop`` per 640x480 frame (the whole frame minus ``capture()``'s pacing sleep): CPU
   (``process_time``, every thread) and wall, median and best of ``--batches`` batches of ``--frames`` frames;

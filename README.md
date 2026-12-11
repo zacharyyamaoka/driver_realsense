@@ -65,7 +65,7 @@ flowchart TB
   part["RealSenseCameraPart (part.py)"]
   real["RealSenseCamera<br/>pyrealsense2 → the real D4xx"]
   twin["FirmwareTwin: a copy of the camera's software<br/>option table · AE / AWB · colour ISP · depth pipeline"]
-  inner{{"INNER contract: robot_models CAMERA_MODEL<br/>command CameraCommand (exposure, gain, pose) · read RgbdFrame (32FC3 linear + 32FC1 m)<br/>settings CameraInfo (the optics)"}}
+  inner{{"INNER contract: robot_models camera_model signature<br/>sensor(CameraSettings, pose, dt_s) → RgbdFrame (32FC3 linear + 32FC1 m)<br/>optics CameraInfo"}}
   model["robot_models physics: PinholeCameraModel + Scene<br/>IdealScene · MujocoScene over a MujocoWorld"]
   user --> outside --> part
   part --> real
@@ -82,11 +82,14 @@ flowchart TB
   `FirmwareTwin(scene=..., model=..., product="D435")`. `model` is a robot_models `PinholeCameraModel` (intrinsics,
   distortion, exposure response; default the scene's own lens at the D435's response), `scene` a robot_models `Scene`
   (`IdealScene`, or `MujocoScene` over a shared `MujocoWorld`; default the packaged sort cell,
-  `mujoco_scene.OwnedMujocoScene`). The twin reaches them only through robot_models' **inner seam**, `CAMERA_MODEL`
-  (robot_models PEP 0011): each frame it commands a robot_msgs `CameraCommand` (the exposure and gain the firmware
-  chose; pose `None`, the scene's own mount) and reads a robot_msgs `RgbdFrame` (linear float colour, metric depth),
-  then the ISP develops it. The part is `FirmwareTwin.model_part(width, height)`; a new stream size reconfigures its
-  optics with `CameraInfo`. `model="D435"` (a word) is still read as the product. A calibration streams at its own size or at a
+  `mujoco_scene.OwnedMujocoScene`). The twin reaches them only through robot_models' **inner seam**, the
+  `camera_model` signature (robot_models PEP 0011 and 0013): each frame it calls a stepped camera model,
+  `sensor(settings, pose, dt_s=1/fps)`, with the robot_msgs `CameraSettings` the firmware chose and pose `None` (the
+  scene's own mount) as two ports, and gets a robot_msgs `RgbdFrame` (linear float colour, metric depth); the ISP
+  develops it. The model is `FirmwareTwin.sensor_model(width, height)`, a `sensor_model.PinholeSensor`
+  (robot_models' `SteppedCamera` over the twin's whole pinhole, exposure response included); a new stream size
+  builds it at the new optics. `FirmwareTwin.model_part` is the same physics as a `CAMERA_MODEL` part, for its
+  rulers. `model="D435"` (a word) is still read as the product. A calibration streams at its own size or at a
   resize of its frame (same aspect: 1280x720 / 640x360 of a 1920x1080 K), as robot_models' `scaled_to` readout; any
   other size is refused, naming the `ColorConfig` to set.
 - The `CAMERA_RGBD` outside (`part.py`, `RealSenseCameraPart`, robot_models `PartBase`) over any backend: what
@@ -172,7 +175,7 @@ as robotdx builds ontop of that").
 | D1 our driver | the real driver reads what `rs-enumerate-devices -s / -o` reads (`tests/test_vendor_tool.py`, gated `DRIVER_REALSENSE_REAL=1`); robot_msgs `CameraSettings` / robot_models `RgbdFrame` <-> driver types and back, exactly (`tests/test_discovery_and_messages.py`) | the vendor tool; robot_msgs / robot_models types | round trips green; vendor comparison written, not run on hardware (the `-o` parser is tested on a written sample only) |
 | D2 firmware twin | a recorded real session replays with every accept / reject / clamp and read-back identical; physics not compared (`replay.py`, `tests/test_replay.py`; also through robot_models' shared rulers, `tests/test_driver_rulers.py`, with a doctored recording held red) | the real camera's recorded replies (`docs/evidence/`) | green on the one real recording on disk (rack D435, fw 5.15.1: start, apply, read-back of 10 fields; no rejects or clamps in it). Recorder `tools/record_conf_session.py` ready, not run |
 | D3 like_keras component | `RealSenseCameraPart` (robot_models `CAMERA_RGBD` outside) passes robot_models' conformance suite on the firmware twin, and a twin that ignores its commands fails it (`tests/test_driver_rulers.py`, robot_models `DriverRulers`); `like_keras.part.part_component` wraps it and an exposure change 25 ms -> 10 ms through the `configure` port darkens the frame (colour mean 214 -> 144) at the same scene and depth (0.5000 m) (`examples/plot_02_like_keras_component.py`, `tests/test_like_keras_example.py`) | robot_models' conformance suite; like_keras | green on the firmware twin (sandbox, 2026-12-10); not run on a real camera; robotparts PEP 0010's own gates not run |
-| D3b inner seam | the firmware twin reaches its physics only through robot_models' `CAMERA_MODEL` (`FirmwareTwin.model_part`: `CameraCommand` in, robot_msgs `RgbdFrame` out, `CameraInfo` optics); that part passes robot_models' `CAMERA_MODEL` conformance and, made to ignore its commands, fails it (`DriverSpec(inner=...)`, `tests/test_driver_rulers.py`); every frame byte-identical to the direct-render path (`tests/test_inner_seam.py`, `tests/test_isp_parity.py` unedited) | robot_models' conformance suite; the direct `PinholeCameraModel.render` path | green (sandbox, 2026-12-10, robot_models 0.8.0 @ 3f119ae); frame cost unchanged within noise (below) |
+| D3b inner seam | the firmware twin reaches its physics only through robot_models' `camera_model` signature (`FirmwareTwin.sensor_model`, a stepped `PinholeSensor`: `CameraSettings` + pose in as two ports, robot_msgs `RgbdFrame` out, `CameraInfo` optics; no `CameraCommand`); it passes robot_models' model rulers (`ModelCase` / `run_model_case`) and one that ignores its exposure fails them (`tests/test_stepped_sensor.py`); the same physics as a `CAMERA_MODEL` part passes that part's conformance and, made to ignore its commands, fails it (`DriverSpec(inner=...)`, `tests/test_driver_rulers.py`); every frame byte-identical to the direct-render path and to the part (`tests/test_inner_seam.py`, `tests/test_stepped_sensor.py`, `tests/test_isp_parity.py` unedited) | robot_models' model rulers and conformance suite; the direct `PinholeCameraModel.render` path | green (sandbox, 2026-12-10, robot_models 0.9.0 @ 241e248, robot_msgs 0.34.0 @ c55e861); frame cost unchanged within noise (below) |
 | D4 RobotDx | plug it in and every tab fills: State, Config, Log, Utilities (+ a Command tab) | the RobotDx page | plugin records parse with io-diagnostics' contract and its loader accepts `robotdx/intel_rgbd.toml` (fixtures); io-diagnostics plugins.d runs it since ba04407; not seen live (no RealSense on this machine); Config / Command tabs not wired |
 <!-- --8<-- [end:ladder] -->
 
@@ -189,6 +192,13 @@ is `tests/test_twin_cpu_budget.py` (ISP CPU against its noise draws). The scene 
 17.0-23.7 ms CPU / 9.7-12.5 ms wall, through `CAMERA_MODEL` 17.0-22.0 ms CPU / 9.8-11.7 ms wall (best-of-25 within
 0.1-0.7 ms CPU), load average 45-48 on 24 threads. `capture()` delivered 30.0 fps at 30 configured, before (load 29)
 and after (load 57).
+
+**Stepped signature (robot_models 0.9.0, 2026-12-10, later):** the twin calls `PinholeSensor(settings, None, dt_s)`
+instead of commanding the part. Interleaved in one process at load 33, per 640x480 frame (cached scene, median /
+best of 40 batches of 4): the physics call 2.98 / 1.29 ms CPU stepped vs 3.05 / 1.92 through the part; the whole
+frame 22.5 / 17.6 ms CPU, 14.6 / 10.8 ms wall stepped vs 22.4 / 19.3, 15.0 / 11.6 through the part: within noise.
+`tools/bench_twin_fps.py` standalone (25 batches), before -> after at load 35 -> 32: develop 16.6 -> 18.7 ms CPU
+median (cached; best 15.1 -> 16.8), 20.4 -> 21.1 (test card); `capture()` 29.8 -> 30.1 fps at 30 configured.
 
 **Left:** a real probe recording (rejects + clamps) for D2; D0/D1/D3 on a camera; the scene is unlit albedo, not a
 shaded render; a 640x480 stream over a 16:9 calibration is refused (the real D435 crops; robot_models' `scaled_to`
