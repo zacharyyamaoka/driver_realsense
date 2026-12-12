@@ -146,20 +146,37 @@ def per_second(arrivals, end: float) -> list[dict]:
     return rows
 
 
-def gap_around(arrivals, port: str, at: float) -> dict:
-    """The silence on `port` around a switch sent at `at`: last frame before, first frame after, and the gap."""
+def gap_around(arrivals, port: str, at: float, window_s: float = 6.0) -> dict:
+    """The longest silence on `port` from 0.5 s before a set sent at `at` to `window_s` after (the restart gap: frames
+    already in flight when the set was written still arrive first), and when frames resumed after it."""
 
-    before = [t for t, name, *_ in arrivals if name == port and t < at]
-    after = [t for t, name, *_ in arrivals if name == port and t >= at]
-    last, first = (before[-1] if before else None), (after[0] if after else None)
-    return {"last_before_s": last, "first_after_s": first,
-            "gap_ms": None if last is None or first is None else round((first - last) * 1e3, 1),
-            "after_set_ms": None if first is None else round((first - at) * 1e3, 1)}
+    times = [t for t, name, *_ in arrivals if name == port and at - 0.5 <= t <= at + window_s]
+    if len(times) < 2:
+        return {"frames": len(times), "gap_ms": None}
+    gap, start = max((b - a, a) for a, b in zip(times, times[1:]))
+    return {"frames": len(times), "gap_ms": round(gap * 1e3, 1), "gap_starts_after_set_ms": round((start - at) * 1e3, 1),
+            "resumed_after_set_ms": round((start + gap - at) * 1e3, 1)}
+
+
+def steady(arrivals, start: float, end: float) -> dict[str, float]:
+    """Frames per second per port after the phase's last gap over 0.5 s, plus 0.5 s to settle."""
+
+    colour = [t for t, name, *_ in arrivals if name == "current_state" and start <= t < end]
+    if not colour:
+        return {"current_state": 0.0, "depth": 0.0}
+    begin = colour[0]
+    for a, b in zip(colour, colour[1:]):
+        if b - a > 0.5:
+            begin = b
+    return rates(arrivals, begin + 0.5, end)
 
 
 def still(recorder: Recorder, path: Path) -> None:
     colour = recorder.latest.get("current_state")
     depth = recorder.latest.get("depth")
+    heard = [at for at, port, *_ in recorder.arrivals if port == "depth"]
+    if not heard or recorder.now() - heard[-1] > 0.5:
+        depth = None  # nothing arrived on depth lately: the port is silent, so the still shows it off
     if colour is None or getattr(colour, "data", np.zeros(0)).size == 0:
         return
     rgb = np.asarray(colour.data)
@@ -189,7 +206,7 @@ def main() -> None:
         recorder.pump(hold)
         end = recorder.now()
         phases.append({"phase": name, "start_s": round(start, 3), "end_s": round(end, 3),
-                       "steady_from_s": round(start + 1.0, 3), "rates_hz": rates(recorder.arrivals, start + 1.0, end)})
+                       "steady_rates_hz": steady(recorder.arrivals, start, end)})
         return start
 
     phase("idle (as deployed)", None, 2.0)
@@ -208,13 +225,8 @@ def main() -> None:
     sent = {row["phase"]: row["sent_s"] for row in sets}
     evidence = {
         "address": args.at, "phases": phases, "set_configs": sets,
-        "restart": {
-            "depth_off": {"colour": gap_around(arrivals, "current_state", sent["depth off"]),
-                          "depth_last_frame": gap_around(arrivals, "depth", sent["depth off"])},
-            "depth_on": {"colour": gap_around(arrivals, "current_state", sent["depth back on"]),
-                         "depth": gap_around(arrivals, "depth", sent["depth back on"])},
-            "atomic_refused": {"depth": gap_around(arrivals, "depth", sent["atomic set with a refused field"])},
-        },
+        "restart": {name: {port: gap_around(arrivals, port, sent[name]) for port in ("current_state", "depth")}
+                    for name in sent},
         "per_second": per_second(arrivals, recorder.now()),
         "arrivals": [{"t": round(t, 4), "port": port, "stamp": stamp, "shape": shape}
                      for t, port, stamp, shape in arrivals if port in ("current_state", "depth")],
