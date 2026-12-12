@@ -161,3 +161,36 @@ def test_the_driver_spec_declares_the_inner_seam():
     assert SPEC.inner is not None
     assert SPEC.inner_contract is CAMERA_MODEL
     assert isinstance(SPEC.inner(), CameraModelPart)
+
+
+# WHY (2026-12-12, Zach): a twin must move its own model. The part shows the very sensor its frames come from as
+# `model` and the adapter that pushes on it as `inner`; a real camera's part shows neither.
+def test_the_parts_model_is_the_sensor_every_frame_is_rendered_by():
+    from driver_realsense.part import RealSenseCameraPart
+
+    part = RealSenseCameraPart("front_camera", FirmwareTwin(IdealScene(depth_m=0.5)))
+    try:
+        model, inner = part.model, part.inner
+        assert isinstance(model, PinholeSensor) and inner.model is model
+        assert inner.read() is None, "nothing rendered before the first read"
+        part.configure(CameraConfig(auto_exposure=False, exposure_time=0.002))
+        part.read()
+        frame = inner.read()
+        assert isinstance(frame, RgbdFrame) and part.model is model and part.inner is inner
+        assert model.time_s > 0.0, "the frame was rendered by this sensor, not a second one"
+    finally:
+        part.close()
+
+
+def test_a_real_parts_driver_shows_no_model_to_the_ruler():
+    from driver_realsense.part import RealSenseCameraPart
+
+    class RealLike:  # a non-twin backend (the real driver's shape, its product word in `model`); opens no device
+        model = "D435"
+
+        def read_back(self):
+            return RgbdConfig().manual()
+
+    part = RealSenseCameraPart("front_camera", RealLike())
+    assert not part.simulated
+    assert getattr(part, "model", None) is None and getattr(part, "inner", None) is None

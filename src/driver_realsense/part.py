@@ -85,6 +85,29 @@ class RealSenseCameraPart(PartBase):
             self.driver.start(self.config)
         self.period_s = 1.0 / self.config.color.fps  # like_keras places the component at this rate
 
+    # ---- the model inside (the firmware twin only)
+    # WHY (2026-12-12, Zach): a twin must move its own model. robot_drivers' CameraTwin is a camera outside that shows
+    # the robot_models model inside it as `model`; the ruler (DriverRulers.test_the_twin_moves_its_model) doubles the
+    # exposure through `configure` and needs this very model to render brighter, and `read()` to develop its frame.
+    # WHY on the part, not `driver.model`: a backend's `model` is its product word ("D435"), real and twin alike.
+    def _twin_inner(self) -> Any:
+        if not self.simulated:
+            raise AttributeError(f"{self.name!r} runs on a real RealSense: no robot_models model inside")
+        color = self.driver.read_back().color
+        return self.driver.inner_model(color.width, color.height)
+
+    @property
+    def model(self) -> Any:
+        """The firmware twin's physics: the stepped ``camera_model`` sensor every frame is rendered by
+        (:meth:`FirmwareTwin.sensor_model`), the object itself. A real camera's part has no ``model``: its inside is
+        the metal."""
+        return self._twin_inner().model
+
+    @property
+    def inner(self) -> Any:
+        """How the twin pushes on :attr:`model` (robot_models ``InnerModel``): ``read()`` is the sensor's last frame."""
+        return self._twin_inner()
+
     # ---- the stream
     def _read(self) -> RgbdFrame | Image:
         """The RgbdFrame, or the colour Image alone while the depth stream is off (``depth_enabled`` False)."""

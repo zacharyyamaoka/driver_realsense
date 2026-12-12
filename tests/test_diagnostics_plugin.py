@@ -910,7 +910,9 @@ def test_pyrealsense2_that_does_not_import_warns_with_the_uv_sync_command(host, 
     assert (row["level"], row["code"]) == ("warn", "SdkNotImportable")
     assert "libusb-1.0" in row["message"]
     fix = values(row)["fix"]
-    assert fix.startswith("uv sync --project /") and fix.endswith("driver_realsense --extra real")
+    # WHY this checkout's root from __file__ (2026-12-12): the fix names the project the driver runs from, and the suite
+    # runs from any checkout (a worktree too), not only /home/bam/driver_realsense.
+    assert fix == f"uv sync --project {Path(__file__).resolve().parents[1]} --extra real"
 
 
 def test_a_usb2_link_carries_a_text_fix(host):

@@ -18,6 +18,21 @@ from driver_realsense import diagnostics
 
 ROOT = Path(__file__).resolve().parents[1]
 DECLARATION = ROOT / "robotdx" / "intel_rgbd.toml"
+
+
+def _main_checkout(root: Path) -> Path:
+    """The checkout the declaration deploys from: this repo's main working tree (a worktree's is the one it hangs off).
+    WHY derived, not /home/bam/driver_realsense (2026-12-12): the suite runs from any checkout; the declaration names
+    the main one, which a worktree reaches through git's common dir."""
+    try:
+        common = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                                capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return root  # not a git checkout (an unpacked sdist): the declaration must name this tree itself
+    return Path(common).parent
+
+
+MAIN = _main_checkout(ROOT)
 IO_DIAGNOSTICS = Path("/home/bam/io-diagnostics")
 
 
@@ -26,7 +41,7 @@ def test_the_declaration_runs_this_package_at_the_promised_period():
     assert declared["name"] == diagnostics.PLUGIN == "intel_rgbd"
     command = declared["command"]
     assert command[-3:] == ["python", "-m", "driver_realsense.diagnostics"]
-    assert Path(command[command.index("--project") + 1]) == ROOT == Path(declared["cwd"])
+    assert Path(command[command.index("--project") + 1]) == MAIN == Path(declared["cwd"])
     assert declared["period_s"] == diagnostics.DIAGNOSE_PERIOD_S and declared["timeout_s"] > 0
 
 
@@ -46,7 +61,7 @@ def test_io_diagnostics_own_loader_accepts_the_declaration(tmp_path):
     loaded = json.loads(completed.stdout)
     assert loaded["problems"] == []
     [[name, command, cwd, enabled]] = loaded["specs"]
-    assert name == "intel_rgbd" and command[-1] == "driver_realsense.diagnostics" and cwd == str(ROOT) and enabled
+    assert name == "intel_rgbd" and command[-1] == "driver_realsense.diagnostics" and cwd == str(MAIN) and enabled
 
 
 def test_open_console_is_an_action_behind_the_camera_free_gate():

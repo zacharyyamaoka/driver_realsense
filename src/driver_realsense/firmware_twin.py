@@ -64,6 +64,7 @@ from typing import Any
 
 import numpy as np
 from robot_models.interfaces.camera_model import CameraModelBehindContract, camera_model_part
+from robot_models.interfaces.signatures import InnerModel
 from robot_models.sensors.camera_model import PinholeCameraModel, Scene
 from robot_msgs.sensor import CameraConfig
 
@@ -494,6 +495,7 @@ class FirmwareTwin:
         self._next_due_s: float | None = None
         self._sensor: PinholeSensor | None = None  # the inner seam over self.scene, built on first use
         self._model_part: CameraModelBehindContract | None = None  # the same physics as a CAMERA_MODEL part (rulers)
+        self._inner: InnerModel | None = None  # how the firmware pushes on self._sensor (robot_models' InnerModel)
 
     @property
     def product(self) -> str:
@@ -539,6 +541,19 @@ class FirmwareTwin:
         if self._sensor is None or self._sensor.model != optics:
             self._sensor = PinholeSensor.of(optics, self.scene)
         return self._sensor
+
+    def inner_model(self, width: int, height: int) -> InnerModel:
+        """How the firmware pushes on :meth:`sensor_model` over its own scene: robot_models' ``InnerModel`` (stepped:
+        ``push(settings, pose, dt_s=...)``, then ``read()`` the latest ``RgbdFrame``). One per sensor, so ``.model`` is
+        the very sensor every frame of :meth:`capture` is rendered by and ``read()`` the frame it rendered last.
+
+        WHY (2026-12-12, Zach): a twin must move its own model. robot_drivers' twin-model ruler reads the model inside
+        the twin back through this adapter (``part.inner``) to see the exposure it was set to reach the physics."""
+
+        sensor = self.sensor_model(width, height)
+        if self._inner is None or self._inner.model is not sensor:
+            self._inner = InnerModel.of(sensor)
+        return self._inner
 
     def model_part(self, width: int, height: int, scene: Scene | None = None) -> CameraModelBehindContract:
         """The same physics as :meth:`sensor_model`, as robot_models' ``CAMERA_MODEL`` part: ``self.optics(width,
@@ -592,7 +607,9 @@ class FirmwareTwin:
 
         self._noise.stop()
         self.send(HardwareReset())
-        if self._sensor is not None:
+        if self._inner is not None:
+            self._inner.reset()  # the sensor's clock back to its start, and the adapter forgets its last frame
+        elif self._sensor is not None:
             self._sensor.reset()
         reset = getattr(self.scene, "reset", None)
         if callable(reset):
@@ -645,10 +662,16 @@ class FirmwareTwin:
         frame is made."""
 
         color = config.color
-        camera = self.sensor_model(color.width, color.height, scene)
+        # WHY through the kept InnerModel for the twin's own scene: `model` / `inner` on the part are this very sensor and
+        # adapter, so what the ruler reads back is the frame rendered here; a snapshot's scene gets a fresh one.
+        own_scene = scene is self.scene
+        inner = (self.inner_model(color.width, color.height) if own_scene
+                 else InnerModel.of(self.sensor_model(color.width, color.height, scene)))
+        camera = inner.model
         exposure = frame_exposure(self.state, color)
         # WHY pose=None: a RealSense has no gimbal; the scene's own camera (a fixed or calibrated mount) is the pose.
-        sensor = camera(sensor_settings(exposure, color.gain), None, dt_s=1.0 / color.fps)
+        inner.push(sensor_settings(exposure, color.gain), None, dt_s=1.0 / color.fps)
+        sensor = inner.read()
         sensor_linear = sensor.color.data  # 32FC3, linear, read-only: the ISP never writes its input
         self.state, exposure, white_balance_k = auto_step(self.state, sensor_linear, color)
         noise = self._noise.frame_noise(color.height, color.width)  # drawn ahead, on the worker (noise_ahead.py)
