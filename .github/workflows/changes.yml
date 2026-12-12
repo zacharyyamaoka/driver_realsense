@@ -1,0 +1,23 @@
+# Every change to the code comes with a change fragment (versioning/1, docs/explanation/versioning.md): red when
+# src/ or cpp/ changed and no changes/<slug>.<type>.md was added. Stdlib + git only, so it needs no install.
+# WHY its own workflow, not a step in test.yml: several packages hand-write their test.yml; a template-owned file
+# here never collides with theirs on `copier update`, and docs.yml runs on main only while this also runs on PRs.
+name: changes
+on:
+  push:
+  pull_request:
+jobs:
+  fragment:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Change fragment
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
+            echo "new branch: nothing to compare against"; exit 0
+          fi
+          python3 tools/check_changes.py --base "$BASE"

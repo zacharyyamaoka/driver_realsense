@@ -1,5 +1,7 @@
 [project]
 name = "driver-realsense"
+# WHY static (versioning/1, Zach 2026-12-12): this line is the one truth a dependent pins. Never edit it by hand:
+# `python3 tools/release.py` sets it from the change fragments in changes/ (docs/explanation/versioning.md).
 version = "0.1.0"
 description = "RealsenseConfig in → aligned RGB + metric depth frames out, from a real Intel RealSense D4xx or its digital twin"
 readme = "README.md"  # WHY not ../README.md: hatchling refuses a readme outside the project; this one points up
@@ -58,7 +60,7 @@ realsense = "driver_realsense"
 # WHY two groups (kept): robot-components was private when D3 landed, so CI installed dev-public alone; it is public now
 # (2026-12-12) and docs.yml (package_template's, unmodified) installs `dev` like every local run.
 dev-public = ["pytest>=8", "like-keras", "robot-models-lib[mujoco]>=0.12.1", "mujoco>=3.11", "matplotlib>=3.9"]
-dev = [{include-group = "dev-public"}, "robot-components"]
+dev = [{include-group = "dev-public"}, "robot-components", "towncrier>=24.7", "griffe>=1"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
 docs = [
     "mkdocs>=1.6,<2",          # 2.0 drops plugins; stay on 1.x until Zensical
@@ -70,6 +72,45 @@ docs = [
     "matplotlib>=3.9",         # gallery examples draw their result (every card needs a picture)
     "pillow>=11",              # mkdocs-gallery makes the card thumbnails with it
 ]
+
+# The changelog (versioning/1): one fragment per change in changes/<slug>.<type>.md; tools/release.py runs towncrier.
+[tool.towncrier]
+directory = "changes"
+filename = "CHANGELOG.md"
+start_string = "<!-- towncrier release notes start -->\n"
+title_format = "## {version} — {project_date}"
+# WHY our own template: towncrier's markdown default prints each fragment's slug as an issue link and lists trivial.
+template = "tools/changelog_template.md"
+
+[[tool.towncrier.type]]
+directory = "breaking"
+name = "Breaking"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "added"
+name = "Added"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "changed"
+name = "Changed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "deprecated"
+name = "Deprecated"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "fixed"
+name = "Fixed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "trivial"
+name = "Trivial"
+showcontent = false
 
 [build-system]
 requires = ["hatchling"]

@@ -32,6 +32,11 @@ template changes). Its shape is the contract between packages, so keep it:
     before calling docs done: every card a sensible picture, titles readable.
   - How-to pages: a screenshot or diagram of the result beside the steps. Every picture shows the REAL thing (a
     captured run, real output); never a mock-up presented as the product.
+- **Every change to the code adds a change fragment** in the same commit: `changes/<slug>.<type>.md`, type one of
+  breaking / added / changed / deprecated / fixed / trivial, a sentence or two for a user (changes/README.md). CI's
+  `tools/check_changes.py` is red without one. Never edit pyproject's version or CHANGELOG.md by hand:
+  `python3 tools/release.py --dry-run`, then without `--dry-run`, bumps, writes the CHANGELOG and tags `vX.Y.Z`; it
+  pushes only with `--push`, which is the owner's call (a tag can publish). docs/explanation/versioning.md says why.
 - **Reports** (HTML about work done) go in reports/, never docs/.
 - **Check the shape before landing:** `uvx --from git+https://github.com/zacharyyamaoka/package_template package-standard`
   lints this repo against the newest template (`--pinned`: against the version it records; CI runs that). Each failure

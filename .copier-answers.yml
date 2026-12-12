@@ -1,5 +1,5 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: e08e255
+_commit: 460a25d
 _src_path: /home/bam/package_template
 author: Zach Yamaoka
 kind: library
@@ -14,3 +14,4 @@ repo: driver_realsense
 summary: 'The Intel RealSense RGBD driver: a real pyrealsense2 backend and a MuJoCo
     digital twin behind one API, with a generic option table (conf_get / conf_set)
     that accepts, rejects and quantizes like librealsense, and a dora-rs wrapper.'
+version: 0.1.0

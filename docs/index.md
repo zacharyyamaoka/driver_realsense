@@ -48,3 +48,4 @@ documentation"): the docs map is for someone already on the docs site. -->
 | [How-to](how-to/index.md) | recipes for one goal each |
 | [Reference](reference/index.md) | the API, generated from the code |
 | [Explanation](explanation/index.md) | why: the [scope](explanation/scope.md), the [contract](explanation/contract.md), the [decisions](peps/index.md), the [success ladder](explanation/ladder.md) |
+| [Changelog](changelog.md) | what changed in each version; how versions are numbered: [versioning](explanation/versioning.md) |
