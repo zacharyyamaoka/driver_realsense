@@ -7,7 +7,7 @@ one_line = "RealsenseConfig in → aligned RGB + metric depth frames out, from a
 languages = ["python"]
 
 [links]
-github = "https://github.com/zacharyyamaoka/driver-realsense"
+github = "https://github.com/zacharyyamaoka/driver_realsense"
 docs = "https://zacharyyamaoka.github.io/driver_realsense/"
 
 # One entry per thing this package stands on. kind = "stock" (off the shelf) or "ours" (one of Zach's packages: its name
