@@ -84,7 +84,7 @@ plugins:
       # row is its --twin-only mode, writing its own HTML to out/gallery), so the docs never run them and their cards
       # could only be placeholders (Zach, /rate bad 2026-12-10: "ensure that all the gallery thumbnails show something
       # sensible"). They stay runnable files in examples/.
-      # GALLERY_IGNORE: docs.yml leaves the D3 example out too when CI cannot fetch the private robot_components.
+      # GALLERY_IGNORE overrides the pattern for a one-off local build.
       ignore_pattern: !ENV [GALLERY_IGNORE, '(__init__|00_vendor_only|capture_gallery)\.py']
       within_subsection_order: FileNameSortKey   # plot_01, plot_02, … : easiest first, as numbered
       thumbnail_size: [800, 500]     # crisp cards (the default 400x280 letterboxes wide figures)
