@@ -237,18 +237,19 @@ class RealSenseCamera(_SensorOptions):
             rs.format.rgb8,
             config.color.fps,
         )
-        stream_config.enable_stream(
-            rs.stream.depth,
-            config.depth.width,
-            config.depth.height,
-            rs.format.z16,
-            config.depth.fps,
-        )
+        if config.depth.enabled:  # WHY optional (docs/peps/0005): depth off = a pipeline without the depth stream
+            stream_config.enable_stream(
+                rs.stream.depth,
+                config.depth.width,
+                config.depth.height,
+                rs.format.z16,
+                config.depth.fps,
+            )
         pipeline = rs.pipeline(rs.context())
         profile = pipeline.start(stream_config)
 
         self._pipeline = pipeline
-        self._align = rs.align(rs.stream.color)
+        self._align = rs.align(rs.stream.color) if config.depth.enabled else None
         self._device = profile.get_device()
         name = self._camera_info("name")
         self.model = canonical_model(name) if name else self.expected_model
@@ -329,15 +330,21 @@ class RealSenseCamera(_SensorOptions):
             raise CaptureTimeoutError(
                 f"no frame pair within {timeout_s:.1f}s from {self.serial}"
             ) from exc
-        aligned = self._align.process(frames)
-        color = aligned.get_color_frame()
-        depth = aligned.get_depth_frame()
-        if not color or not depth:
-            raise CaptureTimeoutError("frame set is missing color or depth")
+        if not config.depth.enabled:  # colour alone: nothing to align
+            color = frames.get_color_frame()
+            if not color:
+                raise CaptureTimeoutError("frame set is missing color")
+            rgb, depth_m = np.asanyarray(color.get_data()).copy(), None
+        else:
+            aligned = self._align.process(frames)
+            color = aligned.get_color_frame()
+            depth = aligned.get_depth_frame()
+            if not color or not depth:
+                raise CaptureTimeoutError("frame set is missing color or depth")
 
-        rgb = np.asanyarray(color.get_data()).copy()
-        depth_raw = np.asanyarray(depth.get_data())
-        depth_m = (depth_raw.astype(np.float32) * self._depth_scale_m).astype(np.float32)
+            rgb = np.asanyarray(color.get_data()).copy()
+            depth_raw = np.asanyarray(depth.get_data())
+            depth_m = (depth_raw.astype(np.float32) * self._depth_scale_m).astype(np.float32)
 
         return RgbdFrame(
             rgb=rgb,
@@ -392,13 +399,11 @@ class RealSenseCamera(_SensorOptions):
             sensor.set_option(option, value)
 
     def apply(self, config: RgbdConfig) -> None:
-        """Change options live; a stream-shape change restarts the pipeline."""
+        """Change options live; a stream-shape change, or depth switched on / off, restarts the pipeline (this
+        camera's only: librealsense picks a pipeline's streams at ``pipeline.start``)."""
 
         _, current = self._require_started()
-        if (
-            config.color.stream_shape != current.color.stream_shape
-            or config.depth.stream_shape != current.depth.stream_shape
-        ):
+        if config.streams != current.streams:
             self.start(config)
             return
         self._config = config
@@ -411,7 +416,9 @@ class RealSenseCamera(_SensorOptions):
         pipeline, _ = self._require_started()
         profile = pipeline.get_active_profile()
         color_profile = profile.get_stream(rs.stream.color).as_video_stream_profile()
-        depth_profile = profile.get_stream(rs.stream.depth).as_video_stream_profile()
+        streaming = self._config
+        depth_profile = (profile.get_stream(rs.stream.depth).as_video_stream_profile()
+                         if streaming.depth.enabled else None)
 
         def option(sensor: Any, name: str) -> float:
             return float(sensor.get_option(getattr(rs.option, name)))
@@ -433,9 +440,11 @@ class RealSenseCamera(_SensorOptions):
             hue_deg=option(self._color_sensor, "hue"),
         )
         depth = DepthConfig(
-            width=depth_profile.width(),
-            height=depth_profile.height(),
-            fps=depth_profile.fps(),
+            # depth off: the shape it would start with (no profile streams), and enabled False
+            width=depth_profile.width() if depth_profile else streaming.depth.width,
+            height=depth_profile.height() if depth_profile else streaming.depth.height,
+            fps=depth_profile.fps() if depth_profile else streaming.depth.fps,
+            enabled=depth_profile is not None,
             auto_exposure=option(self._depth_sensor, "enable_auto_exposure") != 0.0,
             exposure_us=option(self._depth_sensor, "exposure"),
             gain=option(self._depth_sensor, "gain"),

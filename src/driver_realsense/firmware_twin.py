@@ -367,8 +367,7 @@ def step(state: FirmwareState, command: Command) -> tuple[FirmwareState, Reply]:
     if isinstance(command, Apply):
         config = quantize_config(command.config)
         current = state.config
-        if (config.color.stream_shape != current.color.stream_shape
-                or config.depth.stream_shape != current.depth.stream_shape):
+        if config.streams != current.streams:  # a stream's shape, or depth switched on / off: the stream restarts
             return _start(state, config), Reply(command, restarted=True)
         after = replace(state, options=push_config(state.model, state.options, config), config=config)
         if not config.color.auto_exposure:
@@ -657,6 +656,10 @@ class FirmwareTwin:
         depth_m = isp.depth_pipeline(sensor.depth.data, config.depth, camera.model.fx, rng=noise)  # 32FC1, copied once
         if not noise.used_up:
             raise RuntimeError("the ISP drew less noise than one frame holds: the drawn-ahead stream would drift")
+        if not config.depth.enabled:
+            # WHY developed, then dropped: the drawn-ahead noise holds exactly one frame's draws (the check above), so
+            # the depth pipeline still takes its share; the camera then sends no depth image at all
+            depth_m = None
         self.state = replace(self.state, frame_number=self.state.frame_number + 1)
         return RgbdFrame(rgb=rgb, depth_m=depth_m, timestamp_s=timestamp_s, frame_number=self.state.frame_number,
                          actual_exposure=exposure, actual_gain=color.gain)
@@ -669,14 +672,12 @@ class FirmwareTwin:
         return read_back(self.state)
 
     def apply(self, config: RgbdConfig) -> None:
-        """Change options live; a stream-shape change restarts the stream."""
+        """Change options live; a stream-shape change, or depth switched on / off, restarts the stream."""
 
         self._require_started()
         config = quantize_config(config)
         state = self.state
-        new_shape = (config.color.stream_shape != state.config.color.stream_shape
-                     or config.depth.stream_shape != state.config.depth.stream_shape)
-        if new_shape:
+        if config.streams != state.config.streams:  # a new shape, or depth switched on / off: restart, as the camera
             self.start(config)
             return
         self.send(Apply(config))

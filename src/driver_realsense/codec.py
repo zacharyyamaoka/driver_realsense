@@ -145,6 +145,12 @@ def settings_to_vendor(settings: CameraSettings) -> dict[str, Any]:
         if fps != int(fps):
             raise ValueError(f"CameraSettings.frame_rate={fps:g}: a RealSense stream runs at a whole fps")
         streams.setdefault("color", {})["fps"] = int(fps)
+    # WHY "enabled" under streams (docs/peps/0005): which streams the pipeline runs is chosen at rs.config, not an option
+    if settings.color_enabled is False:
+        raise ValueError("CameraConfig.color_enabled=False: this driver always streams colour (depth is aligned onto it)")
+    for section, flag in (("color", settings.color_enabled), ("depth", settings.depth_enabled)):
+        if flag is not None:
+            streams.setdefault(section, {})["enabled"] = int(bool(flag))
     for key, text in settings.header.meta.items():
         if not key.startswith(META_PREFIX):
             continue
@@ -198,6 +204,8 @@ def settings_from_vendor(vendor: dict[str, Any]) -> CameraSettings:
         for name, count in shape.items():
             if section == "color" and name == "fps":
                 changes["frame_rate"] = float(count)
+            elif name == "enabled":
+                changes[f"{section}_enabled"] = bool(count)
             else:
                 meta[f"{META_PREFIX}{section}.{name}"] = messages._meta_value(int(count))
     return CameraSettings(**changes, header=Header(meta=meta))

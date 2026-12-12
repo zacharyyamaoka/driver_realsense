@@ -7,7 +7,7 @@ overrides = [
     { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=ef90051" },
     { name = "robot-diagnostics", git = "https://github.com/zacharyyamaoka/robot_diagnostics?rev=8aa97cb" },
     { name = "robot-models-lib", git = "https://github.com/zacharyyamaoka/robot_models?rev=d416fe5" },
-    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=16db5a1" },
+    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=016b315" },
     { name = "robot-state-machine", git = "https://github.com/zacharyyamaoka/robot_state_machine?rev=499fcad" },
 ]
 
@@ -389,7 +389,7 @@ requires-dist = [
     { name = "robot-models-lib", marker = "extra == 'robot-models'", git = "https://github.com/zacharyyamaoka/robot_models?rev=d416fe5" },
     { name = "robot-models-lib", extras = ["mujoco"], marker = "extra == 'sim'", git = "https://github.com/zacharyyamaoka/robot_models?rev=d416fe5" },
     { name = "robot-models-lib", extras = ["mujoco"], marker = "extra == 'test'", git = "https://github.com/zacharyyamaoka/robot_models?rev=d416fe5" },
-    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=16db5a1" },
+    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=016b315" },
 ]
 provides-extras = ["real", "sim", "dora", "robot-models", "test"]
 
@@ -399,7 +399,7 @@ dev = [
     { name = "matplotlib", specifier = ">=3.9" },
     { name = "mujoco", specifier = ">=3.11" },
     { name = "pytest", specifier = ">=8" },
-    { name = "robot-components", git = "https://github.com/zacharyyamaoka/robot_components?rev=d0d32c2" },
+    { name = "robot-components", git = "https://github.com/zacharyyamaoka/robot_components?rev=fc94a84" },
     { name = "robot-models-lib", extras = ["mujoco"], git = "https://github.com/zacharyyamaoka/robot_models?rev=d416fe5" },
 ]
 dev-public = [
@@ -1529,7 +1529,7 @@ wheels = [
 [[package]]
 name = "robot-components"
 version = "0.1.0"
-source = { git = "https://github.com/zacharyyamaoka/robot_components?rev=d0d32c2#d0d32c2f79deb4301f0ca59d09402fa209441a17" }
+source = { git = "https://github.com/zacharyyamaoka/robot_components?rev=fc94a84#fc94a842b359b3b003f9175542393a3dae3ed9d2" }
 dependencies = [
     { name = "like-keras" },
     { name = "robot-diagnostics" },
@@ -1566,8 +1566,8 @@ dependencies = [
 
 [[package]]
 name = "robot-msgs"
-version = "0.36.0"
-source = { git = "https://github.com/zacharyyamaoka/robot_msgs?rev=16db5a1#16db5a1c817b10f2a5129d770f966b1af6457bb2" }
+version = "0.37.0"
+source = { git = "https://github.com/zacharyyamaoka/robot_msgs?rev=016b315#016b315ca3bd90f12db072fd57e7be6f487ca936" }
 dependencies = [
     { name = "dataclass-values" },
     { name = "numpy" },

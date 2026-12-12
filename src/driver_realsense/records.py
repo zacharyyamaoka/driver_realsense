@@ -138,12 +138,16 @@ class DepthConfig:
     gain: float = 16.0
     laser_power: float = 150.0
     emitter_enabled: bool = True
+    # WHY a stream switch here (2026-12-11, docs/peps/0005; CameraConfig.depth_enabled): False starts the pipeline
+    # without the depth stream, so frames carry no depth (``RgbdFrame.depth_m`` None). Changing it restarts the stream.
+    enabled: bool = True
 
     def __post_init__(self) -> None:
         for name in ("width", "height", "fps"):
             object.__setattr__(self, name, _positive_int(name, getattr(self, name)))
         object.__setattr__(self, "auto_exposure", bool(self.auto_exposure))
         object.__setattr__(self, "emitter_enabled", bool(self.emitter_enabled))
+        object.__setattr__(self, "enabled", bool(self.enabled))
         for name, bounds in DEPTH_OPTION_RANGES.items():
             object.__setattr__(self, name, _in_range(name, getattr(self, name), bounds))
 
@@ -170,6 +174,12 @@ class RgbdConfig:
     def with_depth(self, **changes: Any) -> RgbdConfig:
         """A copy with depth fields replaced."""
         return replace(self, depth=replace(self.depth, **changes))
+
+    @property
+    def streams(self) -> tuple[Any, ...]:
+        """What the pipeline is started with: the colour shape, and the depth shape or None when depth is off. A change
+        here restarts the stream; anything else is applied live."""
+        return (self.color.stream_shape, self.depth.stream_shape if self.depth.enabled else None)
 
     def manual(self) -> RgbdConfig:
         """A copy with every auto algorithm off, from the current values."""
@@ -303,13 +313,14 @@ class RgbdFrame:
 
     Follows the ``bam_sim.RgbdFrame`` conventions: ``rgb`` is HxWx3 uint8,
     ``depth_m`` is HxW float32 meters with 0.0 meaning "no data" (the
-    RealSense invalid-depth convention).  ``actual_exposure``/``actual_gain``
+    RealSense invalid-depth convention), or None when the depth stream is off
+    (``DepthConfig.enabled`` False: there is no depth image at all).  ``actual_exposure``/``actual_gain``
     are the device-reported values for this exact frame when the backend
     provides them (D435 frame metadata; the twin always provides them).
     """
 
     rgb: np.ndarray = field(repr=False, compare=False)
-    depth_m: np.ndarray = field(repr=False, compare=False)
+    depth_m: np.ndarray | None = field(repr=False, compare=False)
     timestamp_s: float = 0.0
     frame_number: int = 0
     actual_exposure: float | None = None
@@ -319,19 +330,21 @@ class RgbdFrame:
 
     def __post_init__(self) -> None:
         rgb = np.asarray(self.rgb).copy()
-        depth_m = np.asarray(self.depth_m).copy()
         if rgb.ndim != 3 or rgb.shape[2] != 3:
             raise ValueError(f"RGB frame must be HxWx3; got {rgb.shape}")
         if rgb.dtype != np.uint8:
             raise ValueError(f"RGB frame must be uint8; got {rgb.dtype}")
-        if depth_m.ndim != 2 or rgb.shape[:2] != depth_m.shape:
-            raise ValueError(
-                f"RGB and depth must be pixel-aligned; got {rgb.shape} and {depth_m.shape}"
-            )
-        if depth_m.dtype != np.float32:
-            raise ValueError(f"metric depth must be float32; got {depth_m.dtype}")
         rgb.setflags(write=False)
-        depth_m.setflags(write=False)
+        depth_m = None
+        if self.depth_m is not None:
+            depth_m = np.asarray(self.depth_m).copy()
+            if depth_m.ndim != 2 or rgb.shape[:2] != depth_m.shape:
+                raise ValueError(
+                    f"RGB and depth must be pixel-aligned; got {rgb.shape} and {depth_m.shape}"
+                )
+            if depth_m.dtype != np.float32:
+                raise ValueError(f"metric depth must be float32; got {depth_m.dtype}")
+            depth_m.setflags(write=False)
         object.__setattr__(self, "rgb", rgb)
         object.__setattr__(self, "depth_m", depth_m)
         object.__setattr__(self, "timestamp_s", _finite("timestamp_s", self.timestamp_s))
@@ -345,6 +358,9 @@ class RgbdFrame:
 
     @property
     def valid_depth_fraction(self) -> float:
+        """The fraction of pixels with depth; 0.0 when the depth stream is off."""
+        if self.depth_m is None:
+            return 0.0
         return float(np.count_nonzero(self.depth_m > 0.0) / self.depth_m.size)
 
 

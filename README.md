@@ -147,7 +147,12 @@ utilities"). Same calls on `RealSenseCamera` and `FirmwareTwin`.
 - `start(config)` / `apply(config)` with `RealsenseConfig` (native D435 units); `conf_get` / `conf_set` /
   `conf_options` per option, accept / reject / snap as librealsense does (docs/peps/0002).
 - As data: `step(state, ConfSet("color.gain", 40))`. As robot_msgs: `messages.to_camera_settings` /
-  `from_camera_settings`.
+  `from_camera_settings` (robot_msgs `CameraConfig`).
+- Streams switch live (docs/peps/0005): `DepthConfig.enabled` / CameraConfig `depth_enabled=False` restarts only this
+  camera's pipeline without depth (frames carry no depth; the part reads the colour Image alone); colour always streams.
+  The plug-in owner (`idle.IdleRealSenseCamera`) is idle until a set_config turns `color_enabled` (and `depth_enabled`)
+  on. Each CameraConfig field's tier (live / restart / fixed) is in `settings().header.meta["apply"]`.
+  `tools/live_stream_switch.py` drives it on a running owner over its attach socket.
 
 ### Logs
 

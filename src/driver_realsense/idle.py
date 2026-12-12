@@ -3,8 +3,9 @@
     from driver_realsense.idle import IdleRealSenseCamera
     camera = IdleRealSenseCamera("RealSense D405 219323070276", serial="219323070276")   # the USB serial
     camera.read()          # RgbdFrame with EMPTY (0 x 0) images: "connected, not streaming", identity in header.meta
-    camera.settings()      # CameraSettings from the options read idle (no stream); frame_rate None: nothing streams
-    camera.configure(...)  # ValueError: this part never writes
+    camera.settings()      # CameraConfig from the options read idle (no stream); frame_rate None: nothing streams
+    camera.configure(CameraConfig(color_enabled=True, depth_enabled=True))   # streams on request; depth_enabled=False
+                           # restarts with colour alone; both False is idle again. Any option write: ValueError
     camera.run("identify") # the one ask that streams: one colour + depth snapshot, then idle again; reads carry it after
 
 What a plugged camera is opened as (``part = "driver_realsense:from_device"`` in robot-driver.toml: robot_drivers' launcher
@@ -35,6 +36,15 @@ is the streaming part; this one never builds an ``rs.config`` or starts an ``rs.
   had to be seen in RobotDx without the owner streaming on its own.
 - **A read fails** (``CameraUnavailable``) when the camera is no longer enumerated: the part's diagnostics then say
   ``ReadFailed`` with why, as for any part.
+- **Streams switch on request** (CameraConfig ``color_enabled`` / ``depth_enabled``, robot_msgs 0.37; docs/peps/0005).
+  Idle is both off, and that is what ``settings()`` says. ``configure(CameraConfig(color_enabled=True,
+  depth_enabled=True))`` starts one pipeline (`open_stream`: 640 x 480 colour, plus depth aligned onto it, at 30 fps,
+  the camera's current options: nothing written); a read is then the newest frameset (colour + depth), or the colour
+  Image alone while depth is off, or None when no new frame arrived since the last read. Switching a stream stops this
+  camera's pipeline and starts the new set (restart tier: only this camera; the deployment and its other ports keep
+  running); both off goes back to idle. Never depth alone: it is aligned onto colour. Every other field stays read-only
+  (fixed tier: a plug-in owner never writes an option, robot_drivers PEP 0006). WHY (Zach, 2026-12-11): "verify this
+  works ... try doing it on the RealSense camera and see like, can we turn on and off a port streaming basically."
 """
 
 from __future__ import annotations
@@ -45,7 +55,10 @@ from typing import Any
 import numpy as np
 from robot_drivers import camera as camera_contract  # robot_models PEP 0014: the outsides moved
 from robot_models.interfaces.base import PartBase
-from robot_msgs.sensor import CameraInfo, CameraSettings, Image, RgbdFrame
+import json
+from dataclasses import replace
+
+from robot_msgs.sensor import CameraConfig, CameraInfo, Image, RgbdFrame
 from robot_msgs.std import Header
 
 from .diagnostics import BusLockHeld, Environment, rack_bus_lock
@@ -71,8 +84,8 @@ def idle_frame(name: str, meta: dict[str, str], *, stamp: float | None = None) -
                      depth=Image(data=np.zeros((0, 0), np.float32), encoding="32FC1", header=header), header=header)
 
 
-def idle_settings(values: dict[str, float], *, frame_id: str = "") -> CameraSettings:
-    """``{"color.gain": 64.0, "stereo.exposure": 33000.0, ...}`` (options read idle) -> robot_msgs CameraSettings (SI).
+def idle_settings(values: dict[str, float], *, frame_id: str = "") -> CameraConfig:
+    """``{"color.gain": 64.0, "stereo.exposure": 33000.0, ...}`` (options read idle) -> robot_msgs CameraConfig (SI).
 
     The colour sensor's options when it has one (a D435), else the stereo module's (a D405 has one module for both).
     ``frame_rate`` is None: no stream is chosen while idle. Every option rides in ``header.meta`` as ``realsense.<key>``
@@ -86,13 +99,15 @@ def idle_settings(values: dict[str, float], *, frame_id: str = "") -> CameraSett
     exposure = get("exposure")
     unit = COLOR_EXPOSURE_UNIT_S if sensor == "color" else STEREO_EXPOSURE_UNIT_S
     auto_exposure, auto_white_balance = get("enable_auto_exposure"), get("enable_auto_white_balance")
-    return CameraSettings(
+    return CameraConfig(
         exposure_time=None if exposure is None else exposure * unit,
         gain=get("gain"),
         white_balance=get("white_balance"),
         auto_exposure=None if auto_exposure is None else auto_exposure != 0.0,
         auto_white_balance=None if auto_white_balance is None else auto_white_balance != 0.0,
         frame_rate=None,
+        color_enabled=False,  # idle: nothing streams (IdleRealSenseCamera reports what it streams after a configure)
+        depth_enabled=False,
         header=Header(stamp=time.time(), frame_id=frame_id,
                       meta={f"{META_PREFIX}{key}": f"{value:g}" for key, value in sorted(values.items())}),
     )
@@ -123,6 +138,69 @@ def snapshot(rs: Any, sdk_serial: str, *, settle_s: float = SNAPSHOT_SETTLE_S) -
                                timestamp_s=time.time(), frame_number=int(color.get_frame_number()))
     finally:
         pipeline.stop()
+
+
+STREAM_WIDTH, STREAM_HEIGHT, STREAM_FPS = 640, 480, 30  # what a requested stream runs at (every D4xx has 640x480@30)
+STREAM_TIERS = {"color_enabled": "restart", "depth_enabled": "restart"}
+"""The only fields the plug-in owner changes: which streams its pipeline runs (restart: this camera's pipeline only)."""
+
+
+class LiveStream:
+    """One running pipeline of one RealSense: colour, plus depth aligned onto it when ``depth``. ``poll()`` is the newest
+    frameset not yet returned (None when none arrived since), never blocking: the owner steps at 50 Hz and must not
+    wait on a 30 fps camera. ``stop()`` ends it (idempotent)."""
+
+    def __init__(self, rs: Any, sdk_serial: str, *, depth: bool) -> None:
+        self.rs, self.depth = rs, depth
+        config = rs.config()
+        config.enable_device(sdk_serial)
+        config.enable_stream(rs.stream.color, STREAM_WIDTH, STREAM_HEIGHT, rs.format.rgb8, STREAM_FPS)
+        if depth:
+            config.enable_stream(rs.stream.depth, STREAM_WIDTH, STREAM_HEIGHT, rs.format.z16, STREAM_FPS)
+        self.pipeline = rs.pipeline(rs.context())
+        profile = self.pipeline.start(config)
+        self.scale_m = float(profile.get_device().first_depth_sensor().get_depth_scale()) if depth else 0.0
+        self.align = rs.align(rs.stream.color) if depth else None
+        self.intrinsics = profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
+        self.running = True
+
+    def poll(self) -> DriverRgbdFrame | None:
+        frames = self.pipeline.poll_for_frames()
+        if not frames:
+            return None
+        if self.align is not None:
+            frames = self.align.process(frames)
+        color = frames.get_color_frame()
+        if not color:
+            return None
+        depth_m = None
+        if self.depth:
+            depth = frames.get_depth_frame()
+            if not depth:
+                return None
+            depth_m = (np.asanyarray(depth.get_data()).astype(np.float32) * self.scale_m).astype(np.float32)
+        return DriverRgbdFrame(rgb=np.asanyarray(color.get_data()).copy(), depth_m=depth_m,
+                               timestamp_s=time.time(), frame_number=int(color.get_frame_number()))
+
+    def camera_info(self) -> CameraInfo:
+        native = self.intrinsics
+        k = [[native.fx, 0.0, native.ppx], [0.0, native.fy, native.ppy], [0.0, 0.0, 1.0]]
+        lens = {"d": list(native.coeffs)} if any(native.coeffs) else {}
+        return CameraInfo(width=native.width, height=native.height, k=k, **lens)
+
+    def stop(self) -> None:
+        if self.running:
+            self.running = False
+            try:
+                self.pipeline.stop()
+            except RuntimeError:
+                pass  # already stopped, or the camera left
+
+
+def open_stream(rs: Any, sdk_serial: str, *, depth: bool) -> LiveStream:
+    """Start the pipeline a stream switch asks for (tests swap this for a fake, as ``snapshot``)."""
+
+    return LiveStream(rs, sdk_serial, depth=depth)
 
 
 def _usb_serial(device: Any) -> str:
@@ -160,7 +238,7 @@ class IdleRealSenseCamera(PartBase):
     """``CAMERA_RGBD`` of one plugged RealSense, never streamed (module docstring). ``serial``: the USB descriptor
     serial (the device key's). ``env``: where it looks (diagnostics.Environment; fakes in the tests)."""
 
-    settings_type = CameraSettings
+    settings_type = CameraConfig
     kind = "rgbd"
     simulated = False
     # WHY no reset: a hardware reset is a command. identify is the viewer's one ask for pixels (module docstring).
@@ -175,6 +253,8 @@ class IdleRealSenseCamera(PartBase):
         self.identity: dict[str, str] = {}  # what the SDK said, once it did
         self.sdk_reads = 0  # how many times the SDK was asked (identity + settings); the tests hold it small
         self.snapshot: RgbdFrame | None = None  # the last identify's frameset (robot_msgs), carried by every read
+        self.stream: Any = None  # the LiveStream a stream switch started; None while idle
+        self.options: CameraConfig | None = None  # the options as last read idle (a stream is never written to)
 
     # ---- the stream: a presence check
     def _present(self) -> Any:
@@ -183,7 +263,9 @@ class IdleRealSenseCamera(PartBase):
             raise CameraUnavailable(f"no RealSense with USB serial {self.serial} is plugged in")
         return camera
 
-    def _read(self) -> RgbdFrame:
+    def _read(self) -> RgbdFrame | Image | None:
+        if self.stream is not None:
+            return self._streamed()
         camera = self._present()
         if not self.identity:
             self._try_identify(camera)
@@ -207,20 +289,52 @@ class IdleRealSenseCamera(PartBase):
         except (BusLockHeld, ImportError, LookupError, TimeoutError, RuntimeError):
             return  # an identity not read yet is not a failed read: the camera is enumerated
 
+    def _streamed(self) -> RgbdFrame | Image | None:
+        """The newest frame of the running stream: an RgbdFrame (colour + depth), the colour Image alone while depth is
+        off, or None when no new frame arrived since the last read (the component then publishes nothing this step)."""
+        frame = self.stream.poll()
+        if frame is None:
+            return None
+        message = to_rgbd_frame(frame, frame_id=f"{self.name}_optical")
+        meta = {**message.header.meta, "stream": "color+depth" if frame.depth_m is not None else "color",
+                **self.identity}
+        header = Header(stamp=message.header.stamp, frame_id=message.header.frame_id, meta=meta)
+        if isinstance(message, Image):
+            return replace(message, header=header)
+        return RgbdFrame(color=replace(message.color, header=header), depth=replace(message.depth, header=header),
+                         header=header)
+
     def camera_info(self) -> CameraInfo | None:
-        """None: idle, no stream profile is chosen, so there are no intrinsics to report. WHY not raise: the component
-        counts a raise as a fault (an error diagnostics record on its first step, a logged refusal) for a camera that is
-        simply not streaming; None publishes nothing on ``camera_info``."""
-        return None
+        """The colour stream's intrinsics while a stream runs; None while idle: no stream profile is chosen, so there
+        are no intrinsics to report. WHY not raise: the component counts a raise as a fault (an error diagnostics
+        record on its first step, a logged refusal) for a camera that is simply not streaming; None publishes nothing
+        on ``camera_info``."""
+        if self.stream is None:
+            return None
+        info = self.stream.camera_info()
+        return None if info is None else replace(info, header=Header(frame_id=f"{self.name}_optical"))
 
     # ---- settings: read idle, never written
-    def _settings(self) -> CameraSettings:
-        camera = self._present()
-        refused = gate(camera, self.serial, self.env)
-        if refused:
-            raise CameraUnavailable(refused.removeprefix("not scanned: "))
-        self.sdk_reads += 1
-        return idle_settings(_bounded(lambda: self._read_options(camera), self.timeout_s), frame_id=self.name)
+    def _settings(self) -> CameraConfig:
+        """The options as read idle, and which streams run. While a stream runs the options are the ones read before it
+        started (this part never writes one, and the SDK is not opened a second time beside the stream)."""
+        if self.stream is None or self.options is None:
+            camera = self._present()
+            refused = gate(camera, self.serial, self.env)
+            if refused:
+                raise CameraUnavailable(refused.removeprefix("not scanned: "))
+            self.sdk_reads += 1
+            self.options = idle_settings(_bounded(lambda: self._read_options(camera), self.timeout_s),
+                                         frame_id=self.name)
+        options = self.options
+        tiers = {**{name: "fixed" for name in ("exposure_time", "gain", "white_balance", "gamma", "auto_exposure",
+                                               "auto_white_balance", "focus", "frame_rate")
+                    if getattr(options, name) is not None}, **STREAM_TIERS}
+        streaming = self.stream is not None
+        return replace(options, color_enabled=streaming, depth_enabled=streaming and bool(self.stream.depth),
+                       frame_rate=float(STREAM_FPS) if streaming else None,
+                       header=replace(options.header, stamp=time.time(),
+                                      meta={**options.header.meta, "apply": json.dumps(tiers)}))
 
     def _read_options(self, camera: Any) -> dict[str, float]:
         from .device import open_device
@@ -235,6 +349,9 @@ class IdleRealSenseCamera(PartBase):
 
     # ---- identify: the one ask that streams
     def _identify(self) -> dict[str, Any]:
+        if self.stream is not None:
+            raise CameraUnavailable(f"{self.name}: it streams now (set_config color_enabled): read current_state, "
+                                    "or switch the streams off for a snapshot")
         camera = self._present()
         refused = gate(camera, self.serial, self.env)
         if refused:
@@ -255,11 +372,54 @@ class IdleRealSenseCamera(PartBase):
                 "median_depth_m": round(float(np.median(frame.depth_m[valid])), 3) if valid.any() else None}
 
     def _apply(self, changes: dict[str, Any]) -> None:
-        raise ValueError(f"{self.name!r} is read-only: a plug-in owner never writes to the camera "
-                         "(robot_drivers PEP 0006); configure it through diagnostics' set_config")
+        """Switch streams (``color_enabled`` / ``depth_enabled``); refuse every other field by name. Atomic: every
+        check runs before the running stream is touched."""
+        written = sorted(name for name in changes if name not in STREAM_TIERS)
+        if written:
+            raise ValueError(f"{self.name!r}: {', '.join(written)} cannot be set here: a plug-in owner is read-only and never writes an "
+                             "option to the camera (robot_drivers PEP 0006); only color_enabled / depth_enabled switch "
+                             "its streams")
+        streaming = self.stream is not None
+        color = bool(changes.get("color_enabled", streaming))
+        depth = bool(changes.get("depth_enabled", streaming and bool(self.stream.depth)))
+        if depth and not color:
+            raise ValueError(f"{self.name!r}: depth_enabled=True needs color_enabled=True: depth is aligned onto the "
+                             "colour image (docs/peps/0005); set both")
+        if (color, depth) == (streaming, streaming and bool(self.stream.depth)):
+            return
+        if color and self.options is None:
+            self._settings()  # read the options idle once, before a stream holds the camera
+        self._stop_stream()
+        if color:
+            self._start_stream(depth)
+
+    def _start_stream(self, depth: bool) -> None:
+        camera = self._present()
+        refused = gate(camera, self.serial, self.env)
+        if refused:
+            raise CameraUnavailable(refused.removeprefix("not scanned: "))
+        if not self.identity:
+            self._try_identify(camera)
+        sdk_serial = self.identity.get("serial_number")
+        if not sdk_serial:
+            raise CameraUnavailable(f"{self.name}: its RealSense serial is not read yet, so no stream can name it")
+        self.sdk_reads += 1
+        # WHY the lock EXCLUSIVE around the start only: starting a stream is an act (it takes the camera's nodes); once
+        # it runs, the nodes are held by this process, which the holder gate of every other process sees
+        with rack_bus_lock(self.env.lock_path, self.env.proc_root):
+            self.stream = _bounded(lambda: open_stream(self.env.load_sdk(), sdk_serial, depth=depth), SNAPSHOT_TIMEOUT_S)
+
+    def _stop_stream(self) -> None:
+        stream, self.stream = self.stream, None
+        if stream is not None:
+            stream.stop()
 
     def _reset(self) -> None:
         raise ValueError(f"{self.name!r} is read-only: no reset")
 
+    def _close(self) -> None:
+        self._stop_stream()
 
-__all__ = ["CameraUnavailable", "IdleRealSenseCamera", "from_device", "idle_frame", "idle_settings"]
+
+__all__ = ["CameraUnavailable", "IdleRealSenseCamera", "LiveStream", "from_device", "idle_frame", "idle_settings",
+           "open_stream"]
