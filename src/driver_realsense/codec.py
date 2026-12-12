@@ -1,19 +1,19 @@
 """Ladder rung D1: robot_msgs <-> what librealsense (pyrealsense2) itself holds, as plain data, and back.
 
     from driver_realsense.codec import codec, to_vendor, from_vendor
-    from robot_msgs.sensor import CameraSettings
+    from robot_msgs.sensor import CameraConfig
 
-    to_vendor(CameraSettings(exposure_time=0.008, auto_exposure=False))
+    to_vendor(CameraConfig(exposure_time=0.008, auto_exposure=False))
     # {'options': {'color.enable_auto_exposure': 0.0, 'color.exposure': 80.0}, 'streams': {}}
 
 The standard message set of an RGBD camera (robot_drivers ``standard_messages(CAMERA_RGBD)``) and the vendor shape
 each becomes. No pyrealsense2 import, no device: these are pure functions over the values the SDK would hand over or
 take (``sensor.set_option``, ``frame.get_data()``, ``profile.get_intrinsics()``), in the SDK's own units and names.
 
-- ``CameraSettings`` -> ``{"options": {"<sensor>.<rs.option name>": value in device units}, "streams": {...}}``. The
+- ``CameraConfig`` -> ``{"options": {"<sensor>.<rs.option name>": value in device units}, "streams": {...}}``. The
   option names and ranges are this driver's option table (``options.py``, D435 rows, read from the live D435); the
   config field <-> option pairs are the ones the real driver pushes (``firmware_twin.COLOR_OPTIONS`` /
-  ``DEPTH_OPTIONS``); vendor knobs with no ``CameraSettings`` field ride in ``header.meta`` as ``realsense.<section>.
+  ``DEPTH_OPTIONS``); vendor knobs with no ``CameraConfig`` field ride in ``header.meta`` as ``realsense.<section>.
   <config field>``, the spelling ``messages.to_camera_settings`` already writes. Sparse both ways: a ``None`` field
   writes no option. ``exposure_time`` is the COLOUR exposure, in the D435's ~100 us device units
   (``isp.COLOR_EXPOSURE_UNIT_S``; the verified options.py row): 8 ms is ``color.exposure`` = 80. The depth sensor's
@@ -28,7 +28,7 @@ take (``sensor.set_option``, ``frame.get_data()``, ``profile.get_intrinsics()``)
 
 Refused (ValueError, nothing silently dropped), each because the vendor has nowhere to put it:
 
-- ``CameraSettings.gain`` (dB): the D435 colour gain (0..128) has no known dB mapping (messages.py); set it as
+- ``CameraConfig.gain`` (dB): the D435 colour gain (0..128) has no known dB mapping (messages.py); set it as
   ``realsense.color.gain``. ``gamma`` (an exponent): the colour ``gamma`` option (100..500) has no known mapping;
   ``realsense.color.gamma``. ``focus``: the D435 has no focus option. Any value outside its options.py range, or off
   its step (the camera would snap it), a non-integer ``frame_rate``, an unknown ``realsense.*`` meta key, or a meta key
@@ -56,7 +56,7 @@ from dataclasses import fields
 from typing import Any
 
 import numpy as np
-from robot_msgs.sensor import CameraInfo, CameraSettings, Image, RgbdFrame
+from robot_msgs.sensor import CameraInfo, CameraConfig, Image, RgbdFrame
 from robot_msgs.std import Header
 
 from . import messages
@@ -77,7 +77,7 @@ PRODUCT = "D435"
 COLOR_FORMAT = "rgb8"  # real.py: rs.format.rgb8
 DEPTH_FORMAT = "z16"  # real.py: rs.format.z16
 Z16_MAX = 65535
-# CameraSettings field -> (sensor, rs.option name); frame_rate is a stream's fps, not an option.
+# CameraConfig field -> (sensor, rs.option name); frame_rate is a stream's fps, not an option.
 _FIELD_OPTIONS = {
     "auto_exposure": ("color", "enable_auto_exposure"),
     "exposure_time": ("color", "exposure"),
@@ -91,7 +91,7 @@ _REFUSED_FIELDS = {
 }
 _SECTIONS = {"color": (ColorConfig, COLOR_OPTIONS), "depth": (DepthConfig, DEPTH_OPTIONS)}
 _STREAM_FIELDS = ("width", "height", "fps")
-# config fields that already have a CameraSettings field (messages._MAPPED_COLOR): never also in meta
+# config fields that already have a CameraConfig field (messages._MAPPED_COLOR): never also in meta
 _MAPPED = {("color", name) for name in ("auto_exposure", "exposure", "auto_white_balance", "white_balance_k", "fps")}
 
 
@@ -124,13 +124,13 @@ def _parse_meta(key: str, default: Any, text: str) -> Any:
         raise ValueError(f"{key}={text!r} is not a number") from error
 
 
-# ---- CameraSettings <-> options --------------------------------------------------------------------------------------
-def settings_to_vendor(settings: CameraSettings) -> dict[str, Any]:
-    """robot_msgs ``CameraSettings`` -> ``{"options": {"color.exposure": 80.0, ...}, "streams": {"color": {"fps": 30}}}``."""
+# ---- CameraConfig <-> options --------------------------------------------------------------------------------------
+def settings_to_vendor(settings: CameraConfig) -> dict[str, Any]:
+    """robot_msgs ``CameraConfig`` -> ``{"options": {"color.exposure": 80.0, ...}, "streams": {"color": {"fps": 30}}}``."""
 
     for name, why in _REFUSED_FIELDS.items():
         if getattr(settings, name) is not None:
-            raise ValueError(f"CameraSettings.{name}: {why}")
+            raise ValueError(f"CameraConfig.{name}: {why}")
     options: dict[str, float] = {}
     streams: dict[str, dict[str, int]] = {}
     for name, (sensor, option) in _FIELD_OPTIONS.items():
@@ -143,7 +143,7 @@ def settings_to_vendor(settings: CameraSettings) -> dict[str, Any]:
     if settings.frame_rate is not None:
         fps = settings.frame_rate
         if fps != int(fps):
-            raise ValueError(f"CameraSettings.frame_rate={fps:g}: a RealSense stream runs at a whole fps")
+            raise ValueError(f"CameraConfig.frame_rate={fps:g}: a RealSense stream runs at a whole fps")
         streams.setdefault("color", {})["fps"] = int(fps)
     # WHY "enabled" under streams (docs/peps/0005): which streams the pipeline runs is chosen at rs.config, not an option
     if settings.color_enabled is False:
@@ -158,7 +158,7 @@ def settings_to_vendor(settings: CameraSettings) -> dict[str, Any]:
         if section not in _SECTIONS:
             raise ValueError(f"header.meta[{key!r}]: no RealSense sensor {section!r}")
         if (section, name) in _MAPPED:
-            raise ValueError(f"header.meta[{key!r}] duplicates a CameraSettings field: set the field")
+            raise ValueError(f"header.meta[{key!r}] duplicates a CameraConfig field: set the field")
         if name in _STREAM_FIELDS:
             count = _parse_meta(key, _field_default(section, name), text)
             if count <= 0:
@@ -173,8 +173,8 @@ def settings_to_vendor(settings: CameraSettings) -> dict[str, Any]:
     return {"options": options, "streams": streams}
 
 
-def settings_from_vendor(vendor: dict[str, Any]) -> CameraSettings:
-    """``{"options": ..., "streams": ...}`` -> robot_msgs ``CameraSettings``; unmapped knobs back into ``header.meta``."""
+def settings_from_vendor(vendor: dict[str, Any]) -> CameraConfig:
+    """``{"options": ..., "streams": ...}`` -> robot_msgs ``CameraConfig``; unmapped knobs back into ``header.meta``."""
 
     changes: dict[str, Any] = {}
     meta: dict[str, str] = {}
@@ -208,7 +208,7 @@ def settings_from_vendor(vendor: dict[str, Any]) -> CameraSettings:
                 changes[f"{section}_enabled"] = bool(count)
             else:
                 meta[f"{META_PREFIX}{section}.{name}"] = messages._meta_value(int(count))
-    return CameraSettings(**changes, header=Header(meta=meta))
+    return CameraConfig(**changes, header=Header(meta=meta))
 
 
 # ---- CameraInfo <-> rs.intrinsics ------------------------------------------------------------------------------------
@@ -333,7 +333,7 @@ def frame_from_vendor(vendor: dict[str, Any]) -> RgbdFrame:
 def to_vendor(message: Any) -> Any:
     """One standard message -> its vendor value."""
 
-    if isinstance(message, CameraSettings):
+    if isinstance(message, CameraConfig):
         return settings_to_vendor(message)
     if isinstance(message, CameraInfo):
         return info_to_vendor(message)
@@ -345,7 +345,7 @@ def to_vendor(message: Any) -> Any:
 def from_vendor(vendor: Any, kind: type) -> Any:
     """A vendor value -> the robot_msgs ``kind`` it becomes."""
 
-    if kind is CameraSettings:
+    if kind is CameraConfig:
         return settings_from_vendor(vendor)
     if kind is CameraInfo:
         return info_from_vendor(vendor)
@@ -369,7 +369,7 @@ def samples() -> list[Any]:
                       header=header)
     return [
         messages.to_camera_settings(RgbdConfig().manual()),  # every knob the driver reads back
-        CameraSettings(exposure_time=0.008, auto_exposure=False, frame_rate=30.0),
+        CameraConfig(exposure_time=0.008, auto_exposure=False, frame_rate=30.0),
         CameraInfo.from_intrinsics(615.5, 615.25, 321.0, 239.5, 640, 480),
         CameraInfo(width=1280, height=720, k=[[910.0, 0.0, 640.5], [0.0, 909.5, 360.25], [0.0, 0.0, 1.0]],
                    d=[0.1, -0.2, 0.001, -0.002, 0.05], distortion_model="plumb_bob"),

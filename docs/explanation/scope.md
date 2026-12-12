@@ -11,11 +11,11 @@ model, so a model can be swapped in or out and the twin does not care (Zach, 202
 ```mermaid
 flowchart TB
   user["your code · like_keras · RobotDx"]
-  outside{{"OUTSIDE contract: robot_models CAMERA_RGBD<br/>configure CameraSettings · read RgbdFrame (rgb8 + depth m)"}}
+  outside{{"OUTSIDE contract: robot_models CAMERA_RGBD<br/>configure CameraConfig · read RgbdFrame (rgb8 + depth m)"}}
   part["RealSenseCameraPart (part.py)"]
   real["RealSenseCamera<br/>pyrealsense2 → the real D4xx"]
   twin["FirmwareTwin: a copy of the camera's software<br/>option table · AE / AWB · colour ISP · depth pipeline"]
-  inner{{"INNER contract: robot_models camera_model signature<br/>sensor(CameraSettings, pose, dt_s) → RgbdFrame (32FC3 linear + 32FC1 m)<br/>optics CameraInfo"}}
+  inner{{"INNER contract: robot_models camera_model signature<br/>sensor(CameraConfig, pose, dt_s) → RgbdFrame (32FC3 linear + 32FC1 m)<br/>optics CameraInfo"}}
   model["robot_models physics: PinholeCameraModel + Scene<br/>IdealScene · MujocoScene over a MujocoWorld"]
   user --> outside --> part
   part --> real
@@ -34,7 +34,7 @@ flowchart TB
   (`IdealScene`, or `MujocoScene` over a shared `MujocoWorld`; default the packaged sort cell,
   `mujoco_scene.OwnedMujocoScene`). The twin reaches them only through robot_models' **inner seam**, the
   `camera_model` signature (robot_models PEP 0011 and 0013): each frame it calls a stepped camera model,
-  `sensor(settings, pose, dt_s=1/fps)`, with the robot_msgs `CameraSettings` the firmware chose and pose `None` (the
+  `sensor(settings, pose, dt_s=1/fps)`, with the robot_msgs `CameraConfig` the firmware chose and pose `None` (the
   scene's own mount) as two ports, and gets a robot_msgs `RgbdFrame` (linear float colour, metric depth); the ISP
   develops it. The model is `FirmwareTwin.sensor_model(width, height)`, a `sensor_model.PinholeSensor`
   (robot_models' `SteppedCamera` over the twin's whole pinhole, exposure response included); a new stream size
@@ -47,7 +47,7 @@ flowchart TB
   rulers judge (`tests/test_driver_rulers.py`).
 - The contract as data (`firmware_twin.py`): frozen `FirmwareState`, commands `ConfGet` / `ConfSet` / `Start` /
   `Apply` / `Stop` / `HardwareReset`, `Reply(value | Fault)`, and the pure `step(state, command) -> (state, reply)`;
-  the classes are thin I/O shells over it. Standard types at the edge (`messages.py`): robot_msgs `CameraSettings`,
+  the classes are thin I/O shells over it. Standard types at the edge (`messages.py`): robot_msgs `CameraConfig`,
   robot_models `RgbdFrame`, the `CAMERA_RGBD` outside.
 - Passive discovery (`discovery.py`): `MATCHES` and `discover()` as robot_msgs `DeviceAddress` (USB D4xx from sysfs,
   Ethernet D555 by declaration).

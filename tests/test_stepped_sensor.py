@@ -2,7 +2,7 @@
 
 WHY (Zach, 2026-12-10: the inside contract is "a plain function or callable, something going in and something coming
 out"): each frame the twin calls a stepped camera model, ``sensor(settings, pose, dt_s=1/fps) -> RgbdFrame``, with the
-exposure and gain its firmware chose (robot_msgs ``CameraSettings``) and ``pose=None`` (the scene's own camera) as two
+exposure and gain its firmware chose (robot_msgs ``CameraConfig``) and ``pose=None`` (the scene's own camera) as two
 ports. No ``CameraCommand`` bundle (deprecated in robot_msgs 0.34.0). The model is :class:`PinholeSensor`, robot_models'
 ``SteppedCamera`` over the twin's whole ``PinholeCameraModel`` (its exposure response travels with it, which
 ``CameraInfo`` cannot carry). robot_models' own model rulers (``ModelCase`` / ``run_model_case``) judge it, and say no
@@ -18,7 +18,7 @@ import pytest
 from robot_models.interfaces.conformance import ModelCase, run_model_case
 from robot_models.interfaces.signatures import SteppedCamera, camera_model, conforms
 from robot_models.sensors.camera_model import PinholeCameraModel
-from robot_msgs.sensor import CameraInfo, CameraSettings, RgbdFrame
+from robot_msgs.sensor import CameraInfo, CameraConfig, RgbdFrame
 
 from driver_realsense import IdealScene, RgbdConfig
 from driver_realsense.firmware_twin import D435_EXPOSURE_RESPONSE, FirmwareTwin, frame_exposure, sensor_settings
@@ -53,8 +53,8 @@ def test_robot_models_model_rulers_pass_the_twins_sensor(check):
 
 def test_a_sensor_that_ignores_its_exposure_fails_the_rulers():
     class IgnoresExposure(PinholeSensor):
-        def __call__(self, settings: CameraSettings, pose, /, *, dt_s: float) -> RgbdFrame:
-            return super().__call__(CameraSettings(exposure_time=0.004), pose, dt_s=dt_s)
+        def __call__(self, settings: CameraConfig, pose, /, *, dt_s: float) -> RgbdFrame:
+            return super().__call__(CameraConfig(exposure_time=0.004), pose, dt_s=dt_s)
 
     def mutant() -> PinholeSensor:
         sensor = the_twins_sensor()
@@ -82,7 +82,7 @@ def test_each_frame_is_one_call_with_settings_and_pose_as_two_ports(monkeypatch)
         twin._develop(twin.state.config, twin.scene, timestamp_s=0.0)
     twin.stop()
     assert [settings for settings, _, _ in calls] == expected
-    assert all(isinstance(settings, CameraSettings) and pose is None for settings, pose, _ in calls)
+    assert all(isinstance(settings, CameraConfig) and pose is None for settings, pose, _ in calls)
     assert all(dt_s == pytest.approx(1 / config.color.fps) for _, _, dt_s in calls), "one frame period per call"
 
 

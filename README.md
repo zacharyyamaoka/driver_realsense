@@ -62,7 +62,7 @@ frame (480, 640, 3) float32 luma 0.34
 | [mujoco](https://mujoco.org/) | stock | the twin's MuJoCo sort cell, through robot_models' MujocoWorld |
 | [dora-rs](https://dora-rs.ai/) | stock | the always-on network node (0.5.0) |
 | [numpy](https://numpy.org/) | stock | frames and the ISP model |
-| [robot-msgs](https://github.com/zacharyyamaoka/robot_msgs) | ours | CameraSettings, CameraConfig, Image, DeviceAddress: the part's messages and discovery |
+| [robot-msgs](https://github.com/zacharyyamaoka/robot_msgs) | ours | CameraConfig, Image, DeviceAddress: the part's messages and discovery |
 | [robot-drivers](https://github.com/zacharyyamaoka/robot_drivers) | ours | the CAMERA_RGBD outside, the shared driver contract and rulers, and the plugged-camera deployment |
 | [like_keras](https://github.com/zacharyyamaoka/like_keras) | ours | rung D3 (dev only): the part as a like_keras component |
 | [robot-components](https://github.com/zacharyyamaoka/robot_components) | ours | rung D3 (dev only): the part inside its typed component on the standard robot ports |

@@ -2,7 +2,7 @@
 
 WHY (Zach, 2026-12-10: "just like there is the contract between the outside world and the model there is a contract
 between the driver and the physics model. That allows us to just switch in and out the model and the driver doesn't
-care"): the twin calls its camera model with a robot_msgs ``CameraSettings`` (the exposure the firmware chose) and the
+care"): the twin calls its camera model with a robot_msgs ``CameraConfig`` (the exposure the firmware chose) and the
 camera pose as two ports (robot_models PEP 0013, 2026-12-10: the 0.8.0 ``CameraCommand`` bundle is deprecated; this file
 follows that rename, every assertion kept) and reads a robot_msgs ``RgbdFrame`` (linear float colour + metric depth); it never calls the model's ``render`` itself. Its ISP,
 AE / AWB and depth processing stay in the twin (software). Frames are byte-identical to the direct-render path
@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 from robot_models.interfaces.camera_model import CAMERA_MODEL, CameraModelBehindContract, CameraModelPart
 from robot_models.sensors.camera_model import PinholeCameraModel
-from robot_msgs.sensor import CameraInfo, CameraSettings, RgbdFrame
+from robot_msgs.sensor import CameraInfo, CameraConfig, RgbdFrame
 
 from driver_realsense import IdealScene, RgbdConfig, isp
 from driver_realsense.firmware_twin import FirmwareTwin, auto_step, frame_exposure, sensor_settings
@@ -24,10 +24,10 @@ from driver_realsense.sensor_model import PinholeSensor
 
 
 @pytest.fixture
-def commands(monkeypatch) -> list[tuple[CameraSettings, object]]:
+def commands(monkeypatch) -> list[tuple[CameraConfig, object]]:
     """Every (settings, pose) any camera model the twin holds receives, in order."""
 
-    seen: list[tuple[CameraSettings, object]] = []
+    seen: list[tuple[CameraConfig, object]] = []
     original = PinholeSensor.__call__
 
     def recording(self, settings, pose, /, *, dt_s):
@@ -75,7 +75,7 @@ def test_each_frame_is_one_camera_command_at_the_firmwares_exposure_and_gain(com
         twin._develop(twin.state.config, twin.scene, timestamp_s=0.0)
     twin.stop()
     assert len(commands) == 4, "one camera model call per frame"
-    assert all(isinstance(settings, CameraSettings) and pose is None for settings, pose in commands)
+    assert all(isinstance(settings, CameraConfig) and pose is None for settings, pose in commands)
     assert [settings for settings, _ in commands] == expected
     assert rendered_outside_a_part == [], "the twin never renders the model itself; the camera model does"
 

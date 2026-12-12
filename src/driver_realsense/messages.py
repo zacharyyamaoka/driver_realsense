@@ -41,7 +41,7 @@ def _parse_meta(current: Any, text: str) -> Any:
 
 
 def to_camera_settings(config: RgbdConfig, *, stamp: float = 0.0, frame_id: str = "") -> CameraConfig:
-    """``RealsenseConfig`` -> robot_msgs ``CameraConfig`` (SI; robot_msgs 0.37 renamed CameraSettings); the rest of the
+    """``RealsenseConfig`` -> robot_msgs ``CameraConfig`` (SI; robot_msgs 0.37 renamed CameraConfig); the rest of the
     config rides in ``header.meta``. ``color_enabled`` is always True (colour carries the frame and depth is aligned
     onto it, docs/peps/0005); ``depth_enabled`` is ``DepthConfig.enabled``."""
 

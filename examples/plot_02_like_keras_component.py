@@ -7,7 +7,7 @@ component with no RealSense code in it. Under it, the same driver code that runs
 (option table, auto exposure, ISP, depth pipeline) over robot_models' physics (a ``PinholeCameraModel`` imaging an
 ``IdealScene``, a flat plane 0.5 m away).
 
-At step 3 an upstream component sends ``CameraSettings(exposure_time=0.010)`` into the camera's ``configure`` port.
+At step 3 an upstream component sends ``CameraConfig(exposure_time=0.010)`` into the camera's ``configure`` port.
 The scene and the depth stay the same; the colour mean drops because the camera's own exposure went from 25 ms to
 10 ms. ``tests/test_like_keras_example.py`` runs this file and holds those three facts.
 """
@@ -19,7 +19,7 @@ import numpy as np
 import like_keras as lk
 from like_keras.data_recorder import DataRecorder
 from robot_components.hardware import part_component
-from robot_msgs.sensor import CameraSettings, RgbdFrame
+from robot_msgs.sensor import CameraConfig, RgbdFrame
 
 from driver_realsense import FirmwareTwin, IdealScene, RealsenseConfig
 from driver_realsense.part import RealSenseCameraPart
@@ -41,14 +41,14 @@ print("component class:", type(camera).__name__, "| ports:", ports)
 class ExposureChange(lk.Component):
     """Anything upstream (a planner, a person, RobotDx): one exposure change at its third step."""
 
-    configure = lk.Out(CameraSettings)
+    configure = lk.Out(CameraConfig)
 
     def activate(self):
         self.steps = 0
 
     def forward(self):
         self.steps += 1
-        return CameraSettings(exposure_time=0.010) if self.steps == 3 else None
+        return CameraConfig(exposure_time=0.010) if self.steps == 3 else None
 
 
 class Viewer(lk.Component):

@@ -12,7 +12,7 @@ from collections.abc import Mapping
 
 import numpy as np
 import pytest
-from robot_msgs.sensor import CameraInfo, CameraSettings, Image, RgbdFrame
+from robot_msgs.sensor import CameraInfo, CameraConfig, Image, RgbdFrame
 from robot_msgs.std import Header
 
 from driver_realsense import FirmwareTwin, IdealScene, codec, messages
@@ -56,12 +56,12 @@ def frame_of(counts: np.ndarray, rgb: np.ndarray, *, scale: float = D435_DEPTH_S
 
 # ---- round trips over varied messages -------------------------------------------------------------------------------
 SETTINGS = [
-    CameraSettings(),
-    CameraSettings(exposure_time=0.0001),  # 1 unit, the colour exposure minimum
-    CameraSettings(exposure_time=1.0, auto_exposure=False),  # 10000 units, the maximum
-    CameraSettings(white_balance=2800.0, auto_white_balance=False),
-    CameraSettings(white_balance=6500.0, frame_rate=15.0),
-    CameraSettings(exposure_time=0.0123, header=Header(meta={"realsense.color.gain": "128.0",
+    CameraConfig(),
+    CameraConfig(exposure_time=0.0001),  # 1 unit, the colour exposure minimum
+    CameraConfig(exposure_time=1.0, auto_exposure=False),  # 10000 units, the maximum
+    CameraConfig(white_balance=2800.0, auto_white_balance=False),
+    CameraConfig(white_balance=6500.0, frame_rate=15.0),
+    CameraConfig(exposure_time=0.0123, header=Header(meta={"realsense.color.gain": "128.0",
                                                              "realsense.depth.laser_power": "360.0",
                                                              "realsense.depth.emitter_enabled": "False",
                                                              "realsense.depth.exposure_us": "165000.0",
@@ -130,11 +130,11 @@ def test_random_frames_round_trip(seed):
 def test_exposure_is_in_device_units_at_the_edge():
     """8 ms is 80 colour units (~100 us each, the D435 colour row) and 8000 us on the depth sensor."""
 
-    vendor = codec.to_vendor(CameraSettings(exposure_time=0.008, header=Header(
+    vendor = codec.to_vendor(CameraConfig(exposure_time=0.008, header=Header(
         meta={"realsense.depth.exposure_us": "8000.0"})))
     assert vendor["options"]["color.exposure"] == 80.0
     assert vendor["options"]["depth.exposure"] == 8000.0
-    assert codec.from_vendor({"options": {"color.exposure": 166.0}}, CameraSettings).exposure_time == pytest.approx(0.0166)
+    assert codec.from_vendor({"options": {"color.exposure": 166.0}}, CameraConfig).exposure_time == pytest.approx(0.0166)
 
 
 def test_depth_metres_become_z16_counts_with_the_depth_scale():
@@ -150,7 +150,7 @@ def test_depth_metres_become_z16_counts_with_the_depth_scale():
 
 
 def test_switches_and_white_balance_land_as_options():
-    vendor = codec.to_vendor(CameraSettings(auto_exposure=False, auto_white_balance=True, white_balance=4600.0,
+    vendor = codec.to_vendor(CameraConfig(auto_exposure=False, auto_white_balance=True, white_balance=4600.0,
                                             frame_rate=30.0))
     assert vendor == {"options": {"color.enable_auto_exposure": 0.0, "color.enable_auto_white_balance": 1.0,
                                   "color.white_balance": 4600.0}, "streams": {"color": {"fps": 30}}}
@@ -166,24 +166,24 @@ def test_intrinsics_use_the_sdk_spelling():
 
 # ---- refusals -------------------------------------------------------------------------------------------------------
 REFUSED_SETTINGS = {
-    "exposure below 1 unit": CameraSettings(exposure_time=0.00005),
-    "exposure above 10000 units": CameraSettings(exposure_time=1.5),
-    "exposure off the 1-unit step": CameraSettings(exposure_time=0.00805),
-    "white balance below 2800 K": CameraSettings(white_balance=2000.0),
-    "white balance off the 10 K step": CameraSettings(white_balance=4605.0),
-    "gain in dB": CameraSettings(gain=6.0),
-    "gamma exponent": CameraSettings(gamma=2.2),
-    "focus": CameraSettings(focus=10.0),
-    "fractional frame rate": CameraSettings(frame_rate=29.97),
-    "colour gain above 128": CameraSettings(header=Header(meta={"realsense.color.gain": "129.0"})),
-    "depth gain below 16": CameraSettings(header=Header(meta={"realsense.depth.gain": "8.0"})),
-    "laser power off its 30 step": CameraSettings(header=Header(meta={"realsense.depth.laser_power": "100.0"})),
-    "depth exposure above 165000 us": CameraSettings(header=Header(meta={"realsense.depth.exposure_us": "200000.0"})),
-    "unknown knob": CameraSettings(header=Header(meta={"realsense.color.zoom": "1.0"})),
-    "unknown sensor": CameraSettings(header=Header(meta={"realsense.imu.rate": "200"})),
-    "meta that duplicates a field": CameraSettings(header=Header(meta={"realsense.color.exposure": "80.0"})),
-    "a switch spelt wrong": CameraSettings(header=Header(meta={"realsense.depth.emitter_enabled": "yes"})),
-    "a zero stream size": CameraSettings(header=Header(meta={"realsense.depth.width": "0"})),
+    "exposure below 1 unit": CameraConfig(exposure_time=0.00005),
+    "exposure above 10000 units": CameraConfig(exposure_time=1.5),
+    "exposure off the 1-unit step": CameraConfig(exposure_time=0.00805),
+    "white balance below 2800 K": CameraConfig(white_balance=2000.0),
+    "white balance off the 10 K step": CameraConfig(white_balance=4605.0),
+    "gain in dB": CameraConfig(gain=6.0),
+    "gamma exponent": CameraConfig(gamma=2.2),
+    "focus": CameraConfig(focus=10.0),
+    "fractional frame rate": CameraConfig(frame_rate=29.97),
+    "colour gain above 128": CameraConfig(header=Header(meta={"realsense.color.gain": "129.0"})),
+    "depth gain below 16": CameraConfig(header=Header(meta={"realsense.depth.gain": "8.0"})),
+    "laser power off its 30 step": CameraConfig(header=Header(meta={"realsense.depth.laser_power": "100.0"})),
+    "depth exposure above 165000 us": CameraConfig(header=Header(meta={"realsense.depth.exposure_us": "200000.0"})),
+    "unknown knob": CameraConfig(header=Header(meta={"realsense.color.zoom": "1.0"})),
+    "unknown sensor": CameraConfig(header=Header(meta={"realsense.imu.rate": "200"})),
+    "meta that duplicates a field": CameraConfig(header=Header(meta={"realsense.color.exposure": "80.0"})),
+    "a switch spelt wrong": CameraConfig(header=Header(meta={"realsense.depth.emitter_enabled": "yes"})),
+    "a zero stream size": CameraConfig(header=Header(meta={"realsense.depth.width": "0"})),
 }
 
 
@@ -262,7 +262,7 @@ def test_a_depth_scale_outside_depth_units_is_refused(scale):
 def test_a_lossy_way_back_fails_the_round_trip():
     """Our own held-red: a way back that forgets the exposure is caught on every sample that set one."""
 
-    sample = CameraSettings(exposure_time=0.008)
+    sample = CameraConfig(exposure_time=0.008)
     vendor = codec.to_vendor(sample)
     vendor["options"].pop("color.exposure")
-    assert not same_message(sample, codec.from_vendor(vendor, CameraSettings))
+    assert not same_message(sample, codec.from_vendor(vendor, CameraConfig))

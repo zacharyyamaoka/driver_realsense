@@ -52,7 +52,7 @@ for = "frames and the ISP model"
 name = "robot-msgs"
 url = "https://github.com/zacharyyamaoka/robot_msgs"
 kind = "ours"
-for = "CameraSettings, CameraConfig, Image, DeviceAddress: the part's messages and discovery"
+for = "CameraConfig, Image, DeviceAddress: the part's messages and discovery"
 
 [[built_on]]
 name = "robot-drivers"

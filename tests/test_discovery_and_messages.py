@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from robot_msgs.control import Ethernet, Usb, address_key, matches
-from robot_msgs.sensor import CameraSettings
+from robot_msgs.sensor import CameraConfig
 
 from driver_realsense import RealsenseConfig, discovery, messages
 from driver_realsense.records import RgbdFrame
@@ -87,7 +87,7 @@ def test_model_of_names_only_what_is_known():
 def test_config_to_camera_settings_and_back_is_exact():
     config = RealsenseConfig().manual().with_color(exposure=250, gain=32, white_balance_k=3000, gamma=200, fps=15)
     settings = messages.to_camera_settings(config)
-    assert isinstance(settings, CameraSettings)
+    assert isinstance(settings, CameraConfig)
     assert settings.exposure_time == pytest.approx(0.025)  # 250 x 100 us, in seconds (SI)
     assert settings.white_balance == 3000 and settings.frame_rate == 15 and settings.auto_exposure is False
     assert settings.gain is None and settings.header.meta["realsense.color.gain"] == "32.0"  # no dB mapping is known
@@ -96,7 +96,7 @@ def test_config_to_camera_settings_and_back_is_exact():
 
 def test_camera_settings_with_only_some_fields_change_only_those():
     base = RealsenseConfig().manual()
-    changed = messages.from_camera_settings(CameraSettings(exposure_time=0.008), base)
+    changed = messages.from_camera_settings(CameraConfig(exposure_time=0.008), base)
     assert changed == base.with_color(exposure=80.0)
 
 

@@ -18,7 +18,7 @@ them through robot_models' inner seam, the ``camera_model`` signature (robot_mod
 2026-12-10: "just like there is the contract between the outside world and the model there is a contract between the
 driver and the physics model"; the inside is "a plain function or callable, something going in and something coming
 out"). Each frame it calls a stepped camera model, :class:`~driver_realsense.sensor_model.PinholeSensor`, as
-``sensor(settings, pose, dt_s=1/fps)``: the exposure and gain the firmware chose (robot_msgs ``CameraSettings``) and the
+``sensor(settings, pose, dt_s=1/fps)``: the exposure and gain the firmware chose (robot_msgs ``CameraConfig``) and the
 scene's own camera pose (``None``) as two ports, a robot_msgs ``RgbdFrame`` (linear float colour, metric depth) out;
 its ISP develops that.
 
@@ -65,7 +65,7 @@ from typing import Any
 import numpy as np
 from robot_models.interfaces.camera_model import CameraModelBehindContract, camera_model_part
 from robot_models.sensors.camera_model import PinholeCameraModel, Scene
-from robot_msgs.sensor import CameraSettings
+from robot_msgs.sensor import CameraConfig
 
 from . import isp
 from .noise_ahead import NoiseAhead
@@ -382,7 +382,7 @@ def frame_exposure(state: FirmwareState, color: ColorConfig) -> float:
     return state.auto_exposure if color.auto_exposure else color.exposure
 
 
-def sensor_settings(exposure: float, gain: float) -> CameraSettings:
+def sensor_settings(exposure: float, gain: float) -> CameraConfig:
     """The firmware's exposure (device units) and analog gain (0..128, 64 = x1) as the camera model's SI settings.
 
     WHY 64 = 0 dB: the ISP model's own assumption (``gain / COLOR_REFERENCE_GAIN`` scales linear light); the D435's
@@ -390,7 +390,7 @@ def sensor_settings(exposure: float, gain: float) -> CameraSettings:
     """
 
     gain_db = 20.0 * math.log10(gain / isp.COLOR_REFERENCE_GAIN) if gain > 0 else ZERO_GAIN_DB
-    return CameraSettings(exposure_time=exposure * isp.COLOR_EXPOSURE_UNIT_S, gain=gain_db)
+    return CameraConfig(exposure_time=exposure * isp.COLOR_EXPOSURE_UNIT_S, gain=gain_db)
 
 
 def auto_step(state: FirmwareState, sensor_linear: np.ndarray, color: ColorConfig) -> tuple[FirmwareState, float, float]:
@@ -458,7 +458,7 @@ class FirmwareTwin:
     model, the scene, the frame clock and the noise generator. ``state`` is the current :class:`FirmwareState`.
 
     The model and the scene are reached only through robot_models' ``camera_model`` signature (:meth:`sensor_model`,
-    a stepped :class:`~driver_realsense.sensor_model.PinholeSensor`): ``CameraSettings`` and a pose in, a robot_msgs
+    a stepped :class:`~driver_realsense.sensor_model.PinholeSensor`): ``CameraConfig`` and a pose in, a robot_msgs
     ``RgbdFrame`` out, the optics as ``CameraInfo``. Swap the model behind that signature and the firmware does not
     change. :meth:`model_part` is the same physics as robot_models' ``CAMERA_MODEL`` part, for its part rulers.
     """
@@ -640,7 +640,7 @@ class FirmwareTwin:
 
     def _develop(self, config: RgbdConfig, scene: Any, *, timestamp_s: float) -> RgbdFrame:
         """One frame: the firmware calls robot_models' camera model through the inner seam (the ``camera_model``
-        signature: the ``CameraSettings`` at the exposure and gain it chose, and the pose, one frame period on) and
+        signature: the ``CameraConfig`` at the exposure and gain it chose, and the pose, one frame period on) and
         gets the ideal sensor's ``RgbdFrame`` (physics), then the modeled ISP develops it (firmware). The one place a
         frame is made."""
 

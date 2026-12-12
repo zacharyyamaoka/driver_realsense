@@ -13,7 +13,7 @@ written here may change.
   serial, seed)` (`scene`: a robot_models `Scene`; `model`: a robot_models `PinholeCameraModel`, the optics; a word
   passed as `model` is still read as the product); `open_camera("real" | "firmware_twin", ...)` picks one.
 - Outside: `RealSenseCameraPart(name, driver=None, *, backend, config)`, robot_models' `CAMERA_RGBD` (RgbdFrame out,
-  CameraSettings in and back, `camera_info()`, utilities check_comms / reset / identify).
+  CameraConfig in and back, `camera_info()`, utilities check_comms / reset / identify).
 
 ## Out
 

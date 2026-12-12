@@ -2,7 +2,7 @@
 
 WHY (Zach, 2026-12-10): the inside contract is "a plain function or callable, something going in and something coming
 out". The twin calls ``sensor(settings, pose, dt_s=1/fps)`` once a frame: the exposure and gain its firmware chose
-(robot_msgs ``CameraSettings``) and the camera pose (``None``: the scene's own camera) as two ports, the linear
+(robot_msgs ``CameraConfig``) and the camera pose (``None``: the scene's own camera) as two ports, the linear
 ``RgbdFrame`` out. No ``CameraCommand`` bundle (deprecated in robot_msgs 0.34.0).
 
 :class:`PinholeSensor` is robot_models' ``SteppedCamera`` holding the twin's *whole* ``PinholeCameraModel``. WHY not
@@ -11,7 +11,7 @@ out". The twin calls ``sensor(settings, pose, dt_s=1/fps)`` once a frame: the ex
 longer be byte-identical (``tests/test_isp_parity.py``). Rendering is ``SteppedCamera``'s own, unchanged.
 
     sensor = PinholeSensor.of(PinholeCameraModel.ideal(640, 480), IdealScene(depth_m=0.5))
-    frame = sensor(CameraSettings(exposure_time=0.004), None, dt_s=1 / 30)   # RgbdFrame: 32FC3 linear + 32FC1 m
+    frame = sensor(CameraConfig(exposure_time=0.004), None, dt_s=1 / 30)   # RgbdFrame: 32FC3 linear + 32FC1 m
 """
 
 from __future__ import annotations
