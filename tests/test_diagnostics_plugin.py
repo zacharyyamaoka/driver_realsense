@@ -202,8 +202,11 @@ class FakeHost:
         (self.sys_root / "class" / "video4linux").mkdir(parents=True)
         self.dev_root.mkdir()
         self.proc_root.mkdir()
-        (root / "rack").mkdir()  # the lock's directory exists, so the plugin really takes the lock
+        (root / "rack").mkdir()
+        # The rack's CAN bus lock: what driver_moteus' fdcanusb owner holds for its life. The plugin must never take it
+        # (test_rack_bus_independence); the tests hold it to prove that.
         self.lock_path = root / "rack" / "bus.lock"
+        self.lock_dir = root / "locks"  # the cameras' own locks (diagnostics.camera_lock)
         self.cache_path = root / "cache" / "aliases.json"
         self.firmware_dir = root / "firmware"
         self.udev_dir = root / "udev"
@@ -288,7 +291,8 @@ class FakeHost:
             "sys_root": self.sys_root,
             "dev_root": self.dev_root,
             "proc_root": self.proc_root,
-            "lock_path": self.lock_path,
+            # getattr: io-monitor's fake_world builds a FakeHost without __init__
+            "lock_dir": getattr(self, "lock_dir", self.root / "locks"),
             "cache_path": self.cache_path,
             "firmware_dir": self.firmware_dir,
             "udev_rules_dirs": (self.udev_dir,),
@@ -387,12 +391,9 @@ def test_describe_claims_the_realsense_family_and_registers_the_standard_actions
     }
     reboot, calibrate = actions["reboot"], actions["calibrate"]
     assert "{serial}" in reboot.confirm and "default" in reboot.confirm
-    assert {name for name, _ in reboot.preconditions} == {"camera_free", "bus_lock_free"}
-    assert {name for name, _ in calibrate.preconditions} == {
-        "camera_free",
-        "bus_lock_free",
-        "target_in_view",
-    }
+    # WHY no bus_lock_free (2026-12-12): that is the rack's CAN bus lock; a camera gates on itself alone
+    assert {name for name, _ in reboot.preconditions} == {"camera_free"}
+    assert {name for name, _ in calibrate.preconditions} == {"camera_free", "target_in_view"}
     assert "update_available" in {name for name, _ in actions["update_firmware"].preconditions}
 
 
@@ -608,22 +609,28 @@ def test_this_process_is_never_its_own_holder(host):
     assert check(diagnostics.diagnose(env=host.environment(sdk)), "identity")["level"] == "ok"
 
 
-def test_a_held_rack_bus_lock_skips_the_sdk(host, contract):
+def camera_lock_file(host, camera) -> Path:
+    path = diagnostics.camera_lock_path(host.lock_dir, camera["usb_serial"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def test_a_held_camera_lock_skips_the_sdk(host, contract):
     sdk = FakeRealSense([realsense(CAMERA_A, host.plug(CAMERA_A))])
-    with open(host.lock_path, "w") as experiment:
-        fcntl.flock(experiment, fcntl.LOCK_EX | fcntl.LOCK_NB)  # what board.hold_bus_lock does
+    with open(camera_lock_file(host, CAMERA_A), "a") as other_act:
+        fcntl.flock(other_act, fcntl.LOCK_EX | fcntl.LOCK_NB)  # another process's act on this camera
         records = diagnostics.diagnose(env=host.environment(sdk))
     assert_contract(contract, records)
     assert sdk.contexts == 0
-    assert check(records, "identity")["code"] == "BusLockHeld"
-    assert check(records, "firmware")["code"] == "BusLockHeld"
+    assert check(records, "identity")["code"] == "CameraLockHeld"
+    assert check(records, "firmware")["code"] == "CameraLockHeld"
 
 
-def test_the_bus_lock_is_released_after_the_query(host):
+def test_the_camera_lock_is_released_after_the_query(host):
     sdk = FakeRealSense([realsense(CAMERA_A, host.plug(CAMERA_A))])
     diagnostics.diagnose(env=host.environment(sdk))
-    with open(host.lock_path, "a") as experiment:
-        fcntl.flock(experiment, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if the plugin still held it
+    with open(camera_lock_file(host, CAMERA_A), "a") as other_act:
+        fcntl.flock(other_act, fcntl.LOCK_EX | fcntl.LOCK_NB)  # raises if the plugin still held it
 
 
 def test_a_camera_the_sdk_does_not_list_is_an_error_unless_just_plugged(host, contract):
@@ -765,13 +772,13 @@ def test_reboot_of_a_held_camera_is_refused(host):
     assert (sdk.loads, device.resets) == (0, 0)
 
 
-def test_reboot_under_a_held_bus_lock_is_refused(host):
+def test_reboot_under_a_held_camera_lock_is_refused(host):
     device = realsense(CAMERA_A, host.plug(CAMERA_A))
     environment = host.environment(FakeRealSense([device]))
-    with open(host.lock_path, "w") as experiment:
-        fcntl.flock(experiment, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with open(camera_lock_file(host, CAMERA_A), "a") as other_act:
+        fcntl.flock(other_act, fcntl.LOCK_SH | fcntl.LOCK_NB)  # even a reader of this camera keeps a reset out
         code, records = diagnostics.act("6-1", "reboot", "218622270111", env=environment)
-    assert code == 3 and reason(records) == "BusLockHeld" and device.resets == 0
+    assert code == 3 and reason(records) == "CameraLockHeld" and device.resets == 0
 
 
 @pytest.mark.parametrize("action", ["identify", "hardware_reset", "clear_faults", "set_id"])
@@ -1138,7 +1145,7 @@ def test_dry_run_of_update_firmware_is_the_exact_rs_fw_update_argv(host):
     assert result["confirm_required"] is True and result["confirm_token"] == "218622270111"
     assert result["confirm_given"] is False
     states = {item["check"]: item["state"] for item in result["preconditions"]}
-    assert states == {"camera_free": "pass", "bus_lock_free": "pass", "update_available": "pass"}
+    assert states == {"camera_free": "pass", "update_available": "pass"}
     assert "5.17.0.10" in next(
         item["text"] for item in result["preconditions"] if item["check"] == "update_available"
     )
@@ -1161,21 +1168,21 @@ def test_dry_run_of_calibrate_names_the_sdk_calls_and_leaves_the_target_to_a_per
 def test_dry_run_reports_failing_preconditions_without_taking_anything(host):
     sdk = FakeRealSense([realsense(CAMERA_A, host.plug(CAMERA_A))])
     host.process(4187, RECORDER, holds=("video0",))
-    host.process(4300, ("python", "rack.py"))
+    host.process(4300, ("python", "act.py"))
     environment = host.environment(sdk)
-    with open(host.lock_path, "w") as experiment:
-        fcntl.flock(experiment, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        info = host.lock_path.stat()
+    lock = camera_lock_file(host, CAMERA_A)
+    with open(lock, "a") as other_act:
+        fcntl.flock(other_act, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = lock.stat()
         # /proc/locks as the kernel writes it: who holds which device:inode (the fake proc has none)
         wanted = f"{os.major(info.st_dev):02x}:{os.minor(info.st_dev):02x}:{info.st_ino}"
         (host.proc_root / "locks").write_text(f"1: FLOCK  ADVISORY  WRITE 4300 {wanted} 0 EOF\n")
         code, records = diagnostics.act("6-1", "reboot", dry_run=True, env=environment)
     assert code == 0
     states = {item["check"]: item for item in records[0]["preconditions"]}
-    assert states["camera_free"]["state"] == "fail" and "4187" in states["camera_free"]["detail"]
-    assert (
-        states["bus_lock_free"]["state"] == "fail" and "4300" in states["bus_lock_free"]["detail"]
-    )
+    detail = states["camera_free"]["detail"]
+    assert states["camera_free"]["state"] == "fail" and "4187" in detail and "pid 4300" in detail, detail
+    assert "bus_lock_free" not in states
     assert sdk.loads == 0
 
 

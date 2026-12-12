@@ -50,11 +50,14 @@ The rules that keep it from hurting anything:
   camera works while the overhead streams. realsense-viewer holds every camera; with every camera
   held the SDK is not even loaded. Enumerating still lists the held camera (the SDK builds every
   device it lists). The passive USB link check always runs.
-- **Rack bus lock.** The SDK is asked only while this process holds the rack bus lock
-  (``LOCK_NB``; held = skip with ``BusLockHeld``): SHARED for a diagnose, so two cameras' diagnoses
-  never refuse each other; EXCLUSIVE for ``act``. WHY the lock: a rack session takes it (exclusive)
-  before it starts its recorder, so a session that starts during our query refuses cleanly up front
-  instead of its recorder refusing mid-session. ``rack_bus_lock`` has why readers cannot starve it.
+- **One lock per camera, never the rack's.** The SDK is asked about a camera only while this process
+  holds that camera's own lock (``camera_lock``: ``~/.cache/intel_rgbd/locks/camera.<USB serial>.lock``,
+  ``LOCK_NB``; held = skip with ``CameraLockHeld``): SHARED for a read, so two readers never refuse
+  each other; EXCLUSIVE for ``act`` and a stream start, so two acts on ONE camera never interleave.
+  The other cameras are untouched. WHY not the rack bus lock (2026-12-12, io-monitor stream-latency
+  report): that is the CAN bus's interlock, and driver_moteus' fdcanusb owner holds it EXCLUSIVE for
+  its whole life, so the D405 showed no frames whenever the fdcanusb deployment ran. A camera on USB
+  shares nothing with a CAN bus; ``camera_lock`` has the history.
 - **Actions** (``check_comms``, ``check_firmware``, ``update_firmware``, ``calibrate``,
   ``reboot``, ``open_console``) run only through ``act``. Every one but the two queries needs
   ``--confirm <RealSense serial>``, read live and compared before anything is touched. ``--dry-run``
@@ -117,12 +120,14 @@ USB_GENERATIONS = {5000: "USB 3.2 Gen 1", 10000: "USB 3.2 Gen 2", 20000: "USB 3.
 PORT_NAME = re.compile(r"^\d+-[\d.]+$")
 
 # The host polls diagnose this often (io-diagnostics plugins.d/intel_rgbd.toml ``period``) and
-# every status promises it. WHY a minute: each live query briefly holds the rack bus lock and the
+# every status promises it. WHY a minute: each live query briefly holds the camera's lock and its
 # RealSense nodes; identity and firmware change only on a replug or a flash.
 DIAGNOSE_PERIOD_S = 60.0
 # The kernel enumerated it this recently: uvcvideo may not be bound yet, so an SDK miss is not news.
 ENUMERATION_GRACE_S = 5.0
-RACK_BUS_LOCK = Path("/home/bam/.cache/rack-commissioning/bus.lock")
+# WHY its own directory, not the rack's ~/.cache/rack-commissioning (camera_lock has the history): nothing a camera
+# locks may be confused with, or wait on, the CAN bus's interlock.
+CAMERA_LOCK_DIR = Path.home() / ".cache" / "intel_rgbd" / "locks"
 ALIAS_CACHE = Path.home() / ".cache" / "intel_rgbd" / "diagnostics-aliases.json"
 # The camera_holders rule: a running viewer holds every RealSense.
 VIEWER_NAMES = ("realsense-viewer",)
@@ -143,7 +148,6 @@ SDK_FIELDS = (
 )
 
 CAMERA_FREE = ["camera_free", "No other process holds a RealSense and realsense-viewer is closed"]
-BUS_LOCK_FREE = ["bus_lock_free", "No rack experiment holds the bus lock"]
 UPDATE_AVAILABLE = [
     "update_available",
     "The SDK recommends a newer firmware ({latest}) than installed",
@@ -166,7 +170,7 @@ ACTIONS: tuple[dict[str, Any], ...] = (
         "danger": "query",
         "scope": "device",
         "confirm": "",
-        "preconditions": [CAMERA_FREE, BUS_LOCK_FREE],
+        "preconditions": [CAMERA_FREE],
         # WHY touches, not passive: enumerating asks the camera (the SDK opens its nodes).
         "kind": "touches",
     },
@@ -179,7 +183,7 @@ ACTIONS: tuple[dict[str, Any], ...] = (
         "danger": "query",
         "scope": "device",
         "confirm": "",
-        "preconditions": [CAMERA_FREE, BUS_LOCK_FREE],
+        "preconditions": [CAMERA_FREE],
         "kind": "touches",
     },
     {
@@ -194,7 +198,7 @@ ACTIONS: tuple[dict[str, Any], ...] = (
         "scope": "device",
         "confirm": "Update {name} ({serial}) to firmware {latest}? Do not unplug it: it flashes, "
         "re-enumerates, and every option returns to its firmware default.",
-        "preconditions": [CAMERA_FREE, BUS_LOCK_FREE, UPDATE_AVAILABLE],
+        "preconditions": [CAMERA_FREE, UPDATE_AVAILABLE],
         "kind": "changes",
     },
     {
@@ -208,7 +212,7 @@ ACTIONS: tuple[dict[str, Any], ...] = (
         "confirm": "Run on-chip self-calibration on {name} ({serial})? A textured, well-lit target "
         "must fill its view and nothing else may hold the camera; the camera's stored calibration "
         "is rewritten when the result improves it.",
-        "preconditions": [CAMERA_FREE, BUS_LOCK_FREE, TARGET_IN_VIEW],
+        "preconditions": [CAMERA_FREE, TARGET_IN_VIEW],
         "kind": "changes",
     },
     {
@@ -221,7 +225,7 @@ ACTIONS: tuple[dict[str, Any], ...] = (
         "scope": "device",
         "confirm": "Reboot {name} ({serial})? It drops off USB for about 3 s and every "
         "option returns to its firmware default.",
-        "preconditions": [CAMERA_FREE, BUS_LOCK_FREE],
+        "preconditions": [CAMERA_FREE],
         "kind": "changes",
     },
     {
@@ -235,7 +239,7 @@ ACTIONS: tuple[dict[str, Any], ...] = (
         "scope": "device",
         "confirm": "Open realsense-viewer for {name} ({serial})? It holds every RealSense until "
         "you close it.",
-        "preconditions": [CAMERA_FREE, BUS_LOCK_FREE],
+        "preconditions": [CAMERA_FREE],
         "kind": "changes",
     },
 )
@@ -254,7 +258,7 @@ CONFIG_ACTIONS: tuple[dict[str, Any], ...] = (
         "danger": "changes",
         "scope": "device",
         "confirm": "Set an option on {name} ({serial})?",
-        "preconditions": [CAMERA_FREE, BUS_LOCK_FREE],
+        "preconditions": [CAMERA_FREE],
         "kind": "changes",
     },
     {
@@ -264,14 +268,15 @@ CONFIG_ACTIONS: tuple[dict[str, Any], ...] = (
         "danger": "changes",
         "scope": "device",
         "confirm": "Reset options on {name} ({serial})?",
-        "preconditions": [CAMERA_FREE, BUS_LOCK_FREE],
+        "preconditions": [CAMERA_FREE],
         "kind": "changes",
     },
 )
 CONFIG_ACTION_NAMES = tuple(action["name"] for action in CONFIG_ACTIONS)
 RECORD_VERSION_ENV = "IO_DIAGNOSTICS_RECORD_VERSION"
 RECORD_FD_ENV = "IO_DIAGNOSTICS_RECORD_FD"  # io-diagnostics docs/runs-v1.md section 3
-CONFIG_WRITE = {"gates": ["camera_free", "bus_lock_free"]}
+# WHY camera_free alone (2026-12-12): bus_lock_free is the rack's CAN bus lock, which a camera never needs (camera_lock)
+CONFIG_WRITE = {"gates": ["camera_free"]}
 RESET_TARGETS = ("default", "stored", "expected")
 
 
@@ -469,7 +474,7 @@ class Environment:
     sys_root: Path = Path("/sys")
     dev_root: Path = Path("/dev")
     proc_root: Path = Path("/proc")
-    lock_path: Path = RACK_BUS_LOCK
+    lock_dir: Path = CAMERA_LOCK_DIR  # one lock file per camera (camera_lock); never the rack's bus lock
     cache_path: Path = ALIAS_CACHE
     firmware_dir: Path = FIRMWARE_DIR
     udev_rules_dirs: tuple[Path, ...] = UDEV_RULES_DIRS
@@ -669,15 +674,27 @@ def camera_free_holders(camera: UsbCamera, env: Environment) -> list[str]:
     control transfers on its nodes, no stream and no option). librealsense lets a second process do that beside a
     streaming one (realsense-viewer lists a camera another process streams); NOT YET RUN on the two real D435s
     (hardware off 2026-12-10). Nothing beyond enumeration touches a held camera: no option read, no write, no reset.
-    A recorder that starts during the query is kept out by the rack bus lock (bam_rack_twin camera_lock takes it
-    exclusive before it opens a camera).
+    Another process's act on the same camera during the query is kept out by that camera's own lock (``camera_lock``).
     """
 
     return scan_holders([camera], env)[camera.port]
 
 
-class BusLockHeld(Exception):
-    """The rack bus lock is held: an experiment runs. ``args[0]`` names the holders."""
+class CameraLockHeld(Exception):
+    """Another process holds this camera's own lock (an act, or a stream starting, on the SAME camera).
+    ``args[0]`` names the holders."""
+
+
+def camera_key(camera: UsbCamera) -> str:
+    """What names one camera's lock: its USB descriptor serial (the device key's), else its USB port."""
+
+    return camera.usb_serial or camera.port
+
+
+def camera_lock_path(lock_dir: Path, key: str) -> Path:
+    """The lock file of the camera ``key`` names (:func:`camera_key`): ``<lock_dir>/camera.<key>.lock``."""
+
+    return lock_dir / f"camera.{re.sub(r'[^A-Za-z0-9._-]', '_', key)}.lock"
 
 
 def _lock_holders(lock_path: Path, proc_root: Path) -> list[str]:
@@ -697,40 +714,43 @@ def _lock_holders(lock_path: Path, proc_root: Path) -> list[str]:
     return holders
 
 
+def camera_lock_holders(camera: UsbCamera, env: Environment) -> list[str]:
+    """Who holds ``camera``'s own lock right now, read from /proc/locks (never by taking it)."""
+
+    return _lock_holders(camera_lock_path(env.lock_dir, camera_key(camera)), env.proc_root)
+
+
 @contextlib.contextmanager
-def rack_bus_lock(lock_path: Path, proc_root: Path, *, shared: bool = False) -> Iterator[str]:
-    """Hold the rack bus lock for one query or write: ``LOCK_SH | LOCK_NB`` for a read (``shared``), else
-    ``LOCK_EX | LOCK_NB``, like ``board.hold_bus_lock``.
+def camera_lock(camera: UsbCamera, env: Environment, *, shared: bool = False) -> Iterator[str]:
+    """Hold ``camera``'s own lock for one query, write or stream start: ``LOCK_SH | LOCK_NB`` for a read (``shared``),
+    else ``LOCK_EX | LOCK_NB``. Raises ``CameraLockHeld`` (never waits) when another process holds it the other way.
 
-    WHY shared for a read (2026-12-10, Milestone 1: two D435s on the pilot cell's host): each camera's diagnose is its
-    own process on the same period, and io-diagnostics' plugins.d/intel_rgbd.toml (2026-10-29) relies on readers
-    sharing the lock. Exclusive, the pair refused each other ("rack bus lock is held") on about 1 first poll in 3.
-    Writes (``act``: set_config, reset_config, reboot...) keep EXCLUSIVE.
+    WHY one lock per camera and never the rack bus lock (2026-12-12; io-monitor reports/stream-latency-2026-12-11.html):
+    this driver used to take ``~/.cache/rack-commissioning/bus.lock`` (SHARED for a read, EXCLUSIVE for an act or a
+    stream start) so that a rack session, which takes it before its recorder opens a camera, refused up front. That
+    lock is the CAN bus's interlock: since 2026-12-11 driver_moteus' fdcanusb owner holds it EXCLUSIVE for its whole
+    life (``driver_moteus_owner.launch.hold_rack_locks``: no second opener of the tty), so the D405's owner never read
+    its identity, never started a stream, and showed no frames whenever the fdcanusb deployment ran, on both like_keras
+    backends. A camera on USB shares nothing with a CAN bus. What the lock still has to do is per camera: two acts on
+    ONE camera (a firmware flash, a reset, a stream start) must not interleave, while reads share and every other
+    camera is untouched. A process that already streams a camera holds its nodes, which every other process's
+    ``camera_free`` gate sees, so the lock is held only around the act itself.
 
-    WHY shared readers cannot starve a writer (checked 2026-12-10 in bam_dev_pkgs origin/main and sim2real): every
-    writer takes the lock exclusive and non-blocking in a retry loop, never queued: bam_rack_twin
-    ``board.hold_bus_lock`` / ``camera_lock`` (the recorder, before it opens a camera) wait out a RobotDx holder for
-    SHARED_WAIT_S and then, with ``force``, stop it; ur_wrist ``hold_bus_lock_waiting`` polls for 900 s;
-    pendulum_can11_command_check takes it exclusive. The other readers (pendulum_can11 read-only checks,
-    bam_fb_v2_read_only_check) already take it SHARED; sim2real only shells out to those tools and moteus_servo
-    diagnostics. A read holds the lock for one SDK query (about a second) once per DIAGNOSE_PERIOD_S per camera, so
-    the lock is free almost all the time, and a writer that meets this reader waits it out or (``--force``) stops it
-    as a RobotDx holder (board.py ``ROBOTDX_HOST``: this process runs under io_diagnostics/cli.py). Not done here:
-    honouring board.py's ``bus.yield`` file (io-diagnostics origin/main does not read it either).
+    WHY shared readers cannot starve a writer: every writer takes the lock exclusive and non-blocking and refuses (a
+    retry is the caller's), and a read holds it for one SDK query (about a second) once per DIAGNOSE_PERIOD_S.
     """
 
-    if not lock_path.parent.is_dir():
-        yield "absent: no rack tooling on this machine"
-        return
-    # "a": never truncates; creates the same file the rack's board.py uses.
+    lock_path = camera_lock_path(env.lock_dir, camera_key(camera))
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    # "a": never truncates a file another process locks
     with open(lock_path, "a") as handle:
         try:
             fcntl.flock(handle, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except BlockingIOError:
-            holders = ", ".join(_lock_holders(lock_path, proc_root)) or "another process"
-            raise BusLockHeld(holders) from None
+            holders = ", ".join(_lock_holders(lock_path, env.proc_root)) or "another process"
+            raise CameraLockHeld(holders) from None
         try:
-            yield "held for the query"
+            yield "held"
         finally:
             fcntl.flock(handle, fcntl.LOCK_UN)
 
@@ -971,7 +991,7 @@ def match_sdk(
 # TODO(robotdx-via-like_keras): RobotDx is to talk to the device THROUGH the like_keras component (Zach's daily note,
 # 2026-12-10): on plug-in a registry maps the DeviceAddress (driver_realsense.discovery) to this driver, then launches the
 # component or attaches as a remote hardware interface. Pass 2 keeps the direct read below (rs.context camera_info, behind
-# the holder check and the rack bus lock); facts scraped from the host (sysfs, udev, permissions) stay direct either way.
+# the holder check and the camera's own lock); facts scraped from the host (sysfs, udev, permissions) stay direct either way.
 def read_config(rs: Any, views: dict[str, SdkView], env: Environment) -> None:
     """Each paired camera's options, read idle (``RealSenseDevice.read_options``: no stream), into its view."""
 
@@ -1023,28 +1043,38 @@ def read_sdk(
                 f"held by {', '.join(held_by)}; its info and options are not read and nothing is set on it, "
                 f"so its stream is not disturbed",
             )
-    if len(busy_views) == len(cameras):
-        return dict(busy_views)  # every camera is held: the SDK is not even loaded
-    try:
-        rs = env.load_sdk()
-    except ImportError as error:
-        return every("SdkUnavailable", f"pyrealsense2 is not importable here ({error})")
-    sdk_version = str(getattr(rs, "__version__", "") or "")
-    try:
-        with rack_bus_lock(env.lock_path, env.proc_root, shared=True):
+    with contextlib.ExitStack() as locks:
+        # WHY each free camera's own lock SHARED (camera_lock): another process's act on one camera keeps only that
+        # camera out of this read; the rack's CAN bus lock is never asked (an fdcanusb owner holds it for life)
+        for camera in cameras:
+            if camera.port in busy_views:
+                continue
+            try:
+                locks.enter_context(camera_lock(camera, env, shared=True))
+            except CameraLockHeld as held:
+                busy_views[camera.port] = SdkView(
+                    "CameraLockHeld",
+                    UNKNOWN,
+                    f"its lock is held by {held.args[0]} (an act on this camera runs); its info and options are not "
+                    f"read this time",
+                )
+        if len(busy_views) == len(cameras):
+            return dict(busy_views)  # every camera is held: the SDK is not even loaded
+        try:
+            rs = env.load_sdk()
+        except ImportError as error:
+            return every("SdkUnavailable", f"pyrealsense2 is not importable here ({error})")
+        sdk_version = str(getattr(rs, "__version__", "") or "")
+        try:
             started = time.monotonic()
             infos = query_sdk(rs)
             query_s = time.monotonic() - started
             views = match_sdk(cameras, infos, sdk_version=sdk_version, query_s=query_s, now=now)
-            views.update(busy_views)  # a held camera keeps BusyHeldBy: its info and options are not read
+            views.update(busy_views)  # a held camera keeps BusyHeldBy / CameraLockHeld: nothing of it is read
             if config:
                 read_config(rs, views, env)
-    except BusLockHeld as held:
-        return every(
-            "BusLockHeld", f"the rack bus lock is held by {held.args[0]} (an experiment runs)"
-        )
-    except Exception as error:  # noqa: BLE001 - WHY: an SDK fault becomes a record, not a crash
-        return every("SdkQueryFailed", f"the SDK query failed: {type(error).__name__}: {error}")
+        except Exception as error:  # noqa: BLE001 - WHY: an SDK fault becomes a record, not a crash
+            return every("SdkQueryFailed", f"the SDK query failed: {type(error).__name__}: {error}")
     return views
 
 
@@ -1663,11 +1693,11 @@ def passive_preconditions(
     action: dict[str, Any], known: dict[str, Any], camera: UsbCamera, env: Environment
 ) -> list[dict[str, str]]:
     """Each precondition of ``action`` on ``camera`` judged from /proc and the cache alone: nothing is taken.
-    ``camera_free`` is that camera's own holders (camera_free_holders: per camera, not every RealSense)."""
+    ``camera_free`` is that camera's own holders (camera_free_holders: per camera, not every RealSense) and whoever
+    holds its own lock (camera_lock: an act on it runs)."""
 
-    holders = camera_free_holders(camera, env)
+    holders = camera_free_holders(camera, env) + [f"{who} (its lock)" for who in camera_lock_holders(camera, env)]
     held = [f"{camera.port}: {', '.join(holders)}"] if holders else []
-    lock_holders = _lock_holders(env.lock_path, env.proc_root)
     installed, recommended = (
         known.get("firmware_version", ""),
         known.get("recommended_firmware_version", ""),
@@ -1677,9 +1707,6 @@ def passive_preconditions(
     for check, text in action["preconditions"]:
         if check == "camera_free":
             state, detail = ("fail", "held: " + "; ".join(held)) if held else ("pass", "no holder")
-        elif check == "bus_lock_free":
-            state = "fail" if lock_holders else "pass"
-            detail = ("held by " + ", ".join(lock_holders)) if lock_holders else "not held"
         elif check == "update_available":
             state = {True: "pass", False: "fail", None: "unknown"}[older]
             detail = f"installed {installed or '?'}, recommended {recommended or 'none known'}"
@@ -1854,7 +1881,7 @@ def act(
         return refused("SdkUnavailable", f"pyrealsense2 is not importable here ({error})")
     sdk_version = str(getattr(rs, "__version__", "") or "")
     try:
-        with rack_bus_lock(env.lock_path, env.proc_root):
+        with camera_lock(camera, env):  # EXCLUSIVE, this camera only: the rack's CAN bus lock is never asked
             started = time.monotonic()
             infos = query_sdk(rs)
             query_s = time.monotonic() - started
@@ -1982,8 +2009,8 @@ def act(
                 return refused("SdkMismatch", "the driver's pyrealsense2 is not the one queried")
             RealSenseCamera(serial).hardware_reset()  # the driver's reset + re-enumeration wait
             elapsed = time.monotonic() - started
-    except BusLockHeld as held:
-        return refused("BusLockHeld", f"the rack bus lock is held by {held.args[0]}")
+    except CameraLockHeld as held:
+        return refused("CameraLockHeld", f"this camera's lock is held by {held.args[0]} (another act on it runs)")
     except NotCalibratable as error:
         return refused("NotCalibratable", str(error))
     except Exception as error:  # noqa: BLE001 - WHY: report the failure as a record, never a trace

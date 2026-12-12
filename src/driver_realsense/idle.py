@@ -23,12 +23,12 @@ is the streaming part; this one never builds an ``rs.config`` or starts an ``rs.
   docs/peps/0004-a-plug-in-owner-serves-an-idle-camera.md.
 - **The SDK is touched only briefly, only when the camera is free.** Identity (first read, until it succeeds) and
   ``settings()`` go through :mod:`driver_realsense.device` (``query_devices`` / sensors, no stream) after a holder check
-  (``camera_free_holders``) and inside the rack bus lock SHARED, bounded by ``timeout_s``; the SDK objects are dropped
+  (``camera_free_holders``) and inside the camera's own lock SHARED (``diagnostics.camera_lock``), bounded by ``timeout_s``; the SDK objects are dropped
   before returning, so between those moments the owner holds no camera node. WHY the holder check is not on every read:
   it scans every process's fds (about 0.85 s on bam-GPU, 1143 processes, 2026-12-11).
 - **A viewer asks for pixels with ``identify``** (the contract's standard "Identify (snapshot)": "take one frame and
   report what it shows"; RobotDx shows it as the page's utility, the component's ``request`` port runs it). Only then
-  does this part stream: holder gate, rack bus lock EXCLUSIVE (a stream holds the camera's nodes, an act), a pipeline at
+  does this part stream: holder gate, the camera's own lock EXCLUSIVE (a stream holds the camera's nodes, an act), a pipeline at
   the camera's own default profile and its current options (nothing written, no ``RgbdConfig`` pushed), about one second
   for auto exposure to settle, one aligned colour + depth frameset, stop. Every later read carries that snapshot (still
   ``meta["stream"] = "idle"``: nothing streams; ``meta["snapshot_stamp"]`` says when it was taken) until the next
@@ -61,7 +61,7 @@ from dataclasses import replace
 from robot_msgs.sensor import CameraConfig, CameraInfo, Image, RgbdFrame
 from robot_msgs.std import Header
 
-from .diagnostics import BusLockHeld, Environment, rack_bus_lock
+from .diagnostics import CameraLockHeld, Environment, camera_lock
 from .isp import COLOR_EXPOSURE_UNIT_S
 from .layout import IDENTIFY_TIMEOUT_S, _bounded, find_camera, gate, identify
 from .messages import META_PREFIX, to_rgbd_frame
@@ -286,7 +286,7 @@ class IdleRealSenseCamera(PartBase):
         try:
             self.sdk_reads += 1
             self.identity = _bounded(lambda: identify(camera, self.env), self.timeout_s)
-        except (BusLockHeld, ImportError, LookupError, TimeoutError, RuntimeError):
+        except (CameraLockHeld, ImportError, LookupError, TimeoutError, RuntimeError):
             return  # an identity not read yet is not a failed read: the camera is enumerated
 
     def _streamed(self) -> RgbdFrame | Image | None:
@@ -339,7 +339,7 @@ class IdleRealSenseCamera(PartBase):
     def _read_options(self, camera: Any) -> dict[str, float]:
         from .device import open_device
 
-        with rack_bus_lock(self.env.lock_path, self.env.proc_root, shared=True):
+        with camera_lock(camera, self.env, shared=True):
             device = open_device(camera.hardware_id if camera.usb_serial else camera.port, rs=self.env.load_sdk(),
                                  sys_root=self.env.sys_root)
             try:
@@ -362,7 +362,7 @@ class IdleRealSenseCamera(PartBase):
         if not sdk_serial:
             raise CameraUnavailable(f"{self.name}: its RealSense serial is not read yet, so no stream can name it")
         self.sdk_reads += 1
-        with rack_bus_lock(self.env.lock_path, self.env.proc_root):  # EXCLUSIVE: a stream holds the camera's nodes
+        with camera_lock(camera, self.env):  # EXCLUSIVE, this camera only: a snapshot holds the camera's nodes
             frame = _bounded(lambda: snapshot(self.env.load_sdk(), sdk_serial), SNAPSHOT_TIMEOUT_S)
         self.snapshot = to_rgbd_frame(frame, frame_id=f"{self.name}_optical")
         valid = frame.depth_m > 0.0
@@ -404,9 +404,11 @@ class IdleRealSenseCamera(PartBase):
         if not sdk_serial:
             raise CameraUnavailable(f"{self.name}: its RealSense serial is not read yet, so no stream can name it")
         self.sdk_reads += 1
-        # WHY the lock EXCLUSIVE around the start only: starting a stream is an act (it takes the camera's nodes); once
-        # it runs, the nodes are held by this process, which the holder gate of every other process sees
-        with rack_bus_lock(self.env.lock_path, self.env.proc_root):
+        # WHY the camera's own lock EXCLUSIVE around the start only: starting a stream is an act (it takes the camera's
+        # nodes); once it runs, the nodes are held by this process, which the holder gate of every other process sees.
+        # WHY never the rack's bus lock (diagnostics.camera_lock): the fdcanusb owner holds that for its whole life, and
+        # under it this camera never streamed (2026-12-12)
+        with camera_lock(camera, self.env):
             self.stream = _bounded(lambda: open_stream(self.env.load_sdk(), sdk_serial, depth=depth), SNAPSHOT_TIMEOUT_S)
 
     def _stop_stream(self) -> None:

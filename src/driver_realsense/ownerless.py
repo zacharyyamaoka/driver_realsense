@@ -11,7 +11,7 @@ runs this module in the driver's own env and reads ONE JSON line, a ``UtilityRes
 Exit codes: 0 ok, 2 refused (nothing was touched), 1 error.
 
 Each utility is the diagnostics plugin's action of the same name (``diagnostics.act``): the same gates (the camera
-must be free of every other process, the rack bus lock free), the same SDK calls, and ``--dry-run`` runs nothing.
+must be free of every other process, its own lock free), the same SDK calls, and ``--dry-run`` runs nothing.
 ``--device`` is any name ``diagnostics.select_cameras`` knows; RobotDx passes the USB hardware id.
 """
 

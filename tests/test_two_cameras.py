@@ -3,9 +3,9 @@
 Two gaps found while landing io-diagnostics' RealSense Config tab end to end (io-diagnostics afabe09,
 tests/test_realsense_config_cell.py):
 
-1. **The rack bus lock.** A read-only diagnose takes it SHARED, so the two cameras' diagnoses (polled on the same period, each
-   its own process) never refuse each other with ``BusLockHeld``; a write (``act``) still takes it EXCLUSIVE, and an
-   experiment's exclusive lock still wins over every read.
+1. **The lock.** A read-only diagnose takes it SHARED, so the two cameras' diagnoses (polled on the same period, each
+   its own process) never refuse each other; a write (``act``) still takes it EXCLUSIVE. Since 2026-12-12 it is each
+   camera's own lock (``diagnostics.camera_lock``), never the rack's CAN bus lock (test_rack_bus_independence).
 2. **camera_free is per camera.** While the overhead camera streams, the side camera is read and configured; only the camera
    another process holds (or every camera, while realsense-viewer runs) is refused.
 """
@@ -64,35 +64,42 @@ def config_paths(records):
     return {record["path"] for record in records if record["record"] == "config"}
 
 
-# ----- gap 1: the rack bus lock -------------------------------------------------------------------------------------------
-def test_a_diagnose_reads_the_sdk_while_the_other_camera_s_diagnose_holds_the_lock_shared(host, contract):
+# ----- gap 1: the lock (one per camera since 2026-12-12; it was the rack's CAN bus lock) --------------------------------
+def lock_file(host, camera):
+    path = diagnostics.camera_lock_path(host.lock_dir, camera["usb_serial"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def test_a_diagnose_reads_the_sdk_while_another_reader_holds_the_camera_s_lock_shared(host, contract):
     sdk, _, _ = pilot_cell(host)
-    with open(host.lock_path, "a") as other_camera:
-        fcntl.flock(other_camera, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    with open(lock_file(host, SIDE), "a") as other_reader:
+        fcntl.flock(other_reader, fcntl.LOCK_SH | fcntl.LOCK_NB)
         records = diagnostics.diagnose(SIDE["usb_serial"], env=v02(host, sdk))
     assert_contract(contract, records)
     identity = check(records, "identity", port="6-1")
-    assert identity["level"] == "ok" and identity.get("code", "") != "BusLockHeld", identity
+    assert identity["level"] == "ok" and identity.get("code", "") != "CameraLockHeld", identity
     assert sdk.contexts >= 1
 
 
-def test_diagnose_holds_the_lock_shared_during_its_query(host, monkeypatch):
-    """While the SDK is asked, another reader can take the lock SHARED and a writer cannot take it EXCLUSIVE."""
+def test_diagnose_holds_each_camera_s_lock_shared_during_its_query(host, monkeypatch):
+    """While the SDK is asked, another reader can take a camera's lock SHARED and a writer cannot take it EXCLUSIVE."""
 
     sdk, _, _ = pilot_cell(host)
     seen = []
     context = sdk.context
 
     def watched_context():
-        with open(host.lock_path, "a") as probe:
-            fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)  # raises if diagnose held it exclusive
-            fcntl.flock(probe, fcntl.LOCK_UN)
-            try:
-                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                seen.append("unlocked")
+        for camera in (SIDE, OVERHEAD):
+            with open(lock_file(host, camera), "a") as probe:
+                fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)  # raises if diagnose held it exclusive
                 fcntl.flock(probe, fcntl.LOCK_UN)
-            except BlockingIOError:
-                seen.append("held shared")
+                try:
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    seen.append("unlocked")
+                    fcntl.flock(probe, fcntl.LOCK_UN)
+                except BlockingIOError:
+                    seen.append("held shared")
         return context()
 
     monkeypatch.setattr(sdk, "context", watched_context)
@@ -100,23 +107,22 @@ def test_diagnose_holds_the_lock_shared_during_its_query(host, monkeypatch):
     assert seen and set(seen) == {"held shared"}, seen
 
 
-def test_a_write_still_takes_the_lock_exclusive_so_a_reader_refuses_it(host):
+def test_a_write_still_takes_the_camera_s_lock_exclusive_so_a_reader_of_it_refuses_it(host):
     sdk, side, _ = pilot_cell(host)
-    with open(host.lock_path, "a") as reader:
+    with open(lock_file(host, SIDE), "a") as reader:
         fcntl.flock(reader, fcntl.LOCK_SH | fcntl.LOCK_NB)
         code, records = set_gain(host, sdk, SIDE, 40)
-    assert code == 3 and records[0]["args"]["reason"] == "BusLockHeld"
+    assert code == 3 and records[0]["args"]["reason"] == "CameraLockHeld"
     assert side.color.writes == []
 
 
-def test_an_experiment_s_exclusive_lock_still_wins_over_a_diagnose(host):
+def test_an_act_s_exclusive_lock_on_one_camera_keeps_only_that_camera_out_of_a_diagnose(host):
     sdk, _, _ = pilot_cell(host)
-    with open(host.lock_path, "a") as experiment:
-        fcntl.flock(experiment, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with open(lock_file(host, OVERHEAD), "a") as other_act:
+        fcntl.flock(other_act, fcntl.LOCK_EX | fcntl.LOCK_NB)
         records = diagnostics.diagnose(env=v02(host, sdk))
-    assert sdk.contexts == 0
-    for port in ("6-1", "6-2"):
-        assert check(records, "identity", port=port)["code"] == "BusLockHeld"
+    assert check(records, "identity", port="6-2")["code"] == "CameraLockHeld"
+    assert check(records, "identity", port="6-1")["level"] == "ok"
 
 
 # ----- gap 2: camera_free is per camera -----------------------------------------------------------------------------------

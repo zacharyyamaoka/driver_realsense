@@ -14,6 +14,7 @@ import pytest
 from _fake_rs import FakeRs, d405, d435
 from test_diagnostics_plugin import CAMERA_A, CAMERA_B, RECORDER, host
 
+from driver_realsense import diagnostics
 from driver_realsense import layout as layout_module
 from driver_realsense.idle import CameraUnavailable, IdleRealSenseCamera, idle_settings
 from driver_realsense.layout import Layout, camera_part, layout, scan_ran
@@ -66,19 +67,34 @@ def test_a_camera_another_process_holds_keeps_its_row_names_the_holder_and_is_ne
     assert sdk.loads == 0 and sdk.contexts == 0
 
 
-def test_a_held_rack_bus_lock_skips_the_sdk_and_is_not_scanned(host):
+def camera_lock_file(host):
+    path = diagnostics.camera_lock_path(host.lock_dir, CAMERA_A["usb_serial"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def test_a_held_camera_lock_skips_the_sdk_and_is_not_scanned(host):
     sdk, env = one_d405(host)
-    with open(host.lock_path, "a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)  # a rack session (exclusive)
+    with open(camera_lock_file(host), "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)  # another process's act on this camera (exclusive)
         result = layout(CAMERA_A["usb_serial"], env=env)
-    assert not scan_ran(result) and "rack bus lock held" in result.note
+    assert not scan_ran(result) and "its lock is held" in result.note
     assert sdk.contexts == 0
 
 
-def test_layout_takes_the_rack_bus_lock_shared_so_a_sibling_reader_does_not_refuse_it(host):
+def test_layout_takes_the_camera_lock_shared_so_a_sibling_reader_does_not_refuse_it(host):
+    sdk, env = one_d405(host)
+    with open(camera_lock_file(host), "a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)  # another reader of this camera
+        result = layout(CAMERA_A["usb_serial"], env=env)
+    assert result.note == "" and sdk.contexts == 1
+
+
+def test_layout_reads_the_camera_while_the_rack_bus_lock_is_held(host):
+    """The rack's CAN bus lock (an fdcanusb owner holds it for life) is not the camera's: 2026-12-12."""
     sdk, env = one_d405(host)
     with open(host.lock_path, "a") as handle:
-        fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)  # another camera's diagnose
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         result = layout(CAMERA_A["usb_serial"], env=env)
     assert result.note == "" and sdk.contexts == 1
 

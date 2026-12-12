@@ -165,9 +165,9 @@ def test_describe_at_record_0_2_registers_set_and_reset_config_with_their_gates(
     for name in ("set_config", "reset_config"):
         assert actions[name].title == {"set_config": "Set configuration…", "reset_config": "Reset configuration…"}[name]
         assert (actions[name].danger, actions[name].scope) == ("changes", "device")
-        assert {check for check, _ in actions[name].preconditions} == {"camera_free", "bus_lock_free"}
+        assert {check for check, _ in actions[name].preconditions} == {"camera_free"}
     assert "persist_config" not in actions  # a RealSense keeps its options in RAM: nothing to save
-    assert description["config_write"] == {"gates": ["camera_free", "bus_lock_free"]}
+    assert description["config_write"] == {"gates": ["camera_free"]}
     assert "set_config" not in {line["name"] for line in diagnostics.describe()["actions"]}  # 0.1 hosts see no change
 
 

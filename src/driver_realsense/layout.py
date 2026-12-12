@@ -19,13 +19,14 @@ Nothing here is a new way to reach the camera; it is the diagnostics plugin's ow
   ``usb:8086:<pid>:<USB serial>`` carries (NOT the RealSense serial: see that module's "Two serials");
 - **busy means hands off**: a camera another process holds (``camera_free_holders``: its video or usbfs node, or a running
   realsense-viewer) is reported with its holder named, never touched;
-- the SDK is asked (``identify=True``) only while this process holds the rack bus lock SHARED (``rack_bus_lock``), only
+- the SDK is asked (``identify=True``) only while this process holds the camera's own lock SHARED (``camera_lock``; never
+  the rack's CAN bus lock, which an fdcanusb owner holds for its whole life), only
   through ``rs.context().query_devices()`` and ``camera_info`` (:func:`driver_realsense.device.select_device`), never a
   stream, and inside ``timeout_s``: an SDK that hangs costs ``timeout_s``, never the caller. Its SDK objects are dropped
   before returning, so nothing here keeps a node open.
 
 ``note`` says why the row is incomplete; it starts with ``"not scanned"`` when the camera must not be opened at all (not
-plugged, held by another process, the rack bus lock held).
+plugged, held by another process, its lock held by another process's act on it).
 """
 
 from __future__ import annotations
@@ -39,12 +40,12 @@ from typing import TYPE_CHECKING, Any
 
 from .diagnostics import (
     MODEL_IDS,
-    BusLockHeld,
+    CameraLockHeld,
     Environment,
     UsbCamera,
     camera_free_holders,
+    camera_lock,
     list_cameras,
-    rack_bus_lock,
 )
 
 if TYPE_CHECKING:
@@ -107,12 +108,12 @@ def gate(camera: UsbCamera | None, serial: str, env: Environment) -> str:
 
 
 def identify(camera: UsbCamera, env: Environment) -> dict[str, str]:
-    """The SDK's identity of ``camera`` (``camera_info`` only, no stream), under the rack bus lock SHARED. Raises
-    BusLockHeld, ImportError (no pyrealsense2) or LookupError (the SDK does not list it)."""
+    """The SDK's identity of ``camera`` (``camera_info`` only, no stream), under the camera's own lock SHARED. Raises
+    CameraLockHeld, ImportError (no pyrealsense2) or LookupError (the SDK does not list it)."""
 
     from .device import select_device
 
-    with rack_bus_lock(env.lock_path, env.proc_root, shared=True):
+    with camera_lock(camera, env, shared=True):
         rs = env.load_sdk()
         info = select_device(camera.hardware_id if camera.usb_serial else camera.port, rs=rs, sys_root=env.sys_root)
         return {"serial_number": info.serial, "name": info.name, "model": info.model,
@@ -150,8 +151,8 @@ def layout(serial: str, *, identify_sdk: bool = True, timeout_s: float = IDENTIF
         return base
     try:
         found = _bounded(lambda: identify(camera, env), timeout_s)
-    except BusLockHeld as held:
-        return Layout((row,), note=f"{NOT_SCANNED}: rack bus lock held by {held.args[0]}", port=camera.port,
+    except CameraLockHeld as held:
+        return Layout((row,), note=f"{NOT_SCANNED}: its lock is held by {held.args[0]}", port=camera.port,
                       product_id=camera.product_id)
     except Exception as error:
         return Layout((row,), note=f"identity not read: {type(error).__name__}: {error}", port=camera.port,
@@ -162,7 +163,7 @@ def layout(serial: str, *, identify_sdk: bool = True, timeout_s: float = IDENTIF
 
 def camera_part(name: str, *, serial: str, env: Environment | None = None) -> IdleRealSenseCamera:
     """The read-only, idle part of one plugged camera (:class:`driver_realsense.idle.IdleRealSenseCamera`): it never
-    streams; each read is a presence and holder check, the SDK asked briefly under the rack bus lock."""
+    streams; each read is a presence and holder check, the SDK asked briefly under the camera's own lock."""
 
     from .idle import IdleRealSenseCamera
 
