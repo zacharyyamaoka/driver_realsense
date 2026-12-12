@@ -388,7 +388,7 @@ requires-dist = [
     { name = "pyrealsense2", marker = "extra == 'real'", specifier = "==2.58.3.10794" },
     { name = "pyrealsense2", marker = "extra == 'test'", specifier = "==2.58.3.10794" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8" },
-    { name = "robot-drivers", git = "https://github.com/zacharyyamaoka/robot_drivers?rev=76b40c5" },
+    { name = "robot-drivers", git = "https://github.com/zacharyyamaoka/robot_drivers?rev=a9c2ab4" },
     { name = "robot-models-lib", git = "https://github.com/zacharyyamaoka/robot_models?rev=e1a0cae" },
     { name = "robot-models-lib", marker = "extra == 'robot-models'", git = "https://github.com/zacharyyamaoka/robot_models?rev=e1a0cae" },
     { name = "robot-models-lib", extras = ["mujoco"], marker = "extra == 'sim'", git = "https://github.com/zacharyyamaoka/robot_models?rev=e1a0cae" },
@@ -1606,7 +1606,7 @@ dependencies = [
 [[package]]
 name = "robot-drivers"
 version = "0.1.0"
-source = { git = "https://github.com/zacharyyamaoka/robot_drivers?rev=76b40c5#76b40c5119f77cf42cdeed4d0776393b19cb74c8" }
+source = { git = "https://github.com/zacharyyamaoka/robot_drivers?rev=a9c2ab4#a9c2ab4466628fd84f38ef5e1d0d658f127d40e6" }
 dependencies = [
     { name = "numpy" },
     { name = "robot-models-lib" },

@@ -38,13 +38,17 @@ is the streaming part; this one never builds an ``rs.config`` or starts an ``rs.
   ``ReadFailed`` with why, as for any part.
 - **Streams switch on request** (CameraConfig ``color_enabled`` / ``depth_enabled``, robot_msgs 0.37; docs/peps/0005).
   Idle is both off, and that is what ``settings()`` says. ``configure(CameraConfig(color_enabled=True,
-  depth_enabled=True))`` starts one pipeline (`open_stream`: 640 x 480 colour, plus depth aligned onto it, at 30 fps,
-  the camera's current options: nothing written); a read is then the newest frameset (colour + depth), or the colour
+  depth_enabled=True))`` starts one pipeline (`open_stream`: 640 x 480 colour, plus depth aligned onto it, at 30 fps or
+  the part's ``frame_rate_max`` if lower, the camera's current options: nothing written); a read is then the newest frameset (colour + depth), or the colour
   Image alone while depth is off, or None when no new frame arrived since the last read. Switching a stream stops this
   camera's pipeline and starts the new set (restart tier: only this camera; the deployment and its other ports keep
   running); both off goes back to idle. Never depth alone: it is aligned onto colour. Every other field stays read-only
   (fixed tier: a plug-in owner never writes an option, robot_drivers PEP 0006). WHY (Zach, 2026-12-11): "verify this
   works ... try doing it on the RealSense camera and see like, can we turn on and off a port streaming basically."
+- **The config comes from the camera's robotparts part** (``from_device(..., part=)``, else ``load_part`` by the model
+  sysfs reports): robot_drivers' ``camera_limits_from_part`` reads its frame rate, resolution, depth range and field of
+  view; the stream's frame rate is capped by it, a stream beyond its resolution refuses at build, and every
+  ``settings()`` read carries the limits as ``part.*`` in ``header.meta`` (``part.id`` "" when no part was read).
 """
 
 from __future__ import annotations
@@ -61,7 +65,20 @@ from dataclasses import replace
 from robot_msgs.sensor import CameraConfig, CameraInfo, Image, RgbdFrame
 from robot_msgs.std import Header
 
-from .diagnostics import CameraLockHeld, Environment, camera_lock
+try:
+    from robot_drivers.camera_part import CameraLimits, camera_config_from_part, camera_limits_from_part
+except ImportError:  # WHY (2026-12-12): the running lk-usb units put an older robot_drivers worktree first on PYTHONPATH
+    # (robot_drivers-wt-dora, before camera_part landed in a9c2ab4); a restart must still stream, at the stock profile.
+    camera_config_from_part = camera_limits_from_part = None  # type: ignore[assignment]
+
+    class CameraLimits:  # type: ignore[no-redef]
+        part_id = ""
+        frame_rate_max = None
+
+        def meta(self) -> dict[str, str]:
+            return {}
+
+from .diagnostics import CameraLockHeld, Environment, camera_lock, identified_model_id
 from .isp import COLOR_EXPOSURE_UNIT_S
 from .layout import IDENTIFY_TIMEOUT_S, _bounded, find_camera, gate, identify
 from .messages import META_PREFIX, to_rgbd_frame
@@ -150,13 +167,14 @@ class LiveStream:
     frameset not yet returned (None when none arrived since), never blocking: the owner steps at 50 Hz and must not
     wait on a 30 fps camera. ``stop()`` ends it (idempotent)."""
 
-    def __init__(self, rs: Any, sdk_serial: str, *, depth: bool) -> None:
+    def __init__(self, rs: Any, sdk_serial: str, *, depth: bool, width: int = STREAM_WIDTH,
+                 height: int = STREAM_HEIGHT, fps: int = STREAM_FPS) -> None:
         self.rs, self.depth = rs, depth
         config = rs.config()
         config.enable_device(sdk_serial)
-        config.enable_stream(rs.stream.color, STREAM_WIDTH, STREAM_HEIGHT, rs.format.rgb8, STREAM_FPS)
+        config.enable_stream(rs.stream.color, width, height, rs.format.rgb8, fps)
         if depth:
-            config.enable_stream(rs.stream.depth, STREAM_WIDTH, STREAM_HEIGHT, rs.format.z16, STREAM_FPS)
+            config.enable_stream(rs.stream.depth, width, height, rs.format.z16, fps)
         self.pipeline = rs.pipeline(rs.context())
         profile = self.pipeline.start(config)
         self.scale_m = float(profile.get_device().first_depth_sensor().get_depth_scale()) if depth else 0.0
@@ -197,10 +215,43 @@ class LiveStream:
                 pass  # already stopped, or the camera left
 
 
-def open_stream(rs: Any, sdk_serial: str, *, depth: bool) -> LiveStream:
+def open_stream(rs: Any, sdk_serial: str, *, depth: bool, width: int = STREAM_WIDTH, height: int = STREAM_HEIGHT,
+                fps: int = STREAM_FPS) -> LiveStream:
     """Start the pipeline a stream switch asks for (tests swap this for a fake, as ``snapshot``)."""
 
-    return LiveStream(rs, sdk_serial, depth=depth)
+    return LiveStream(rs, sdk_serial, depth=depth, width=width, height=height, fps=fps)
+
+
+def load_part(model_id: str) -> Any:
+    """The robotparts part ``model_id`` names (``realsense-d405``), or None: no id, robotparts not installed in this
+    env, or no such part. WHY optional (2026-12-12): robotparts is a 131 MB, catalogue-sized package this driver never
+    needs to stream, so it is read when the env has it and the owner streams its stock profile when it does not; the
+    settings then say ``part.id = ""`` instead of pretending a part was read."""
+
+    if not model_id:
+        return None
+    try:
+        from robotparts import v2
+    except ImportError:
+        return None
+    try:
+        return v2.get(model_id)
+    except (KeyError, LookupError, ValueError):
+        return None
+
+
+def stream_profile(part: Any) -> tuple[CameraLimits, int]:
+    """The part's limits and the frame rate a requested stream runs at: ``STREAM_FPS``, lowered to the part's
+    ``frame_rate_max``. ValueError (naming the part) when the ``STREAM_WIDTH`` x ``STREAM_HEIGHT`` stream is beyond the
+    resolution the part states. No part: no limits, the stock profile."""
+
+    if part is None or camera_limits_from_part is None:
+        return CameraLimits(), STREAM_FPS
+    limits = camera_limits_from_part(part)
+    fps = STREAM_FPS if limits.frame_rate_max is None else min(STREAM_FPS, int(limits.frame_rate_max))
+    camera_config_from_part(part, frame_rate=fps)  # the frame rate a stream asks for, checked against the part
+    limits.check_stream(STREAM_WIDTH, STREAM_HEIGHT, fps)
+    return limits, fps
 
 
 def _usb_serial(device: Any) -> str:
@@ -218,11 +269,17 @@ def _usb_serial(device: Any) -> str:
     return str(serial)
 
 
-def from_device(device: Any, *, env: Environment | None = None) -> IdleRealSenseCamera:
+def from_device(device: Any, *, env: Environment | None = None, part: Any = None) -> IdleRealSenseCamera:
     """The read-only, idle part of the plugged RealSense ``device`` names: a robot_msgs DeviceAddress (``Usb``), a device
     key (``usb:8086:0b5b:219323070276``) or a USB serial. What robot-driver.toml's ``part`` names (robot_drivers' launcher
     wraps it in ``robot_drivers.component`` and serves it). Reads sysfs only; opens nothing until the first read.
-    LookupError ("not scanned: ...") when no such camera is plugged in."""
+    LookupError ("not scanned: ...") when no such camera is plugged in.
+
+    ``part``: the camera's robotparts part (anything with ``specs`` / ``datasheet`` and ``canonical`` /
+    ``parameter_mapping``); None looks it up by the model sysfs reports (``load_part``). Its limits set the stream's
+    frame rate and are checked against its resolution (``stream_profile``), and ride in every ``settings()`` read.
+    WHY (Zach's end-to-end goal, 2026-12-12: datasheet -> robotparts part -> from_part fills the driver config -> the
+    deployment): the deployment's config comes from the part, not only from what the device enumerates as."""
 
     from .layout import camera_name
 
@@ -231,7 +288,9 @@ def from_device(device: Any, *, env: Environment | None = None) -> IdleRealSense
     camera = find_camera(serial, env)
     if camera is None:
         raise LookupError(f"not scanned: no RealSense with USB serial {serial} is plugged in")
-    return IdleRealSenseCamera(camera_name(camera), serial=serial, env=env)
+    if part is None:
+        part = load_part(identified_model_id(camera, {}))
+    return IdleRealSenseCamera(camera_name(camera), serial=serial, env=env, part=part)
 
 
 class IdleRealSenseCamera(PartBase):
@@ -245,7 +304,8 @@ class IdleRealSenseCamera(PartBase):
     UTILITIES = tuple(utility for utility in camera_contract.UTILITIES if utility.name in ("check_comms", "identify"))
 
     def __init__(self, name: str, *, serial: str, env: Environment | None = None,
-                 timeout_s: float = IDENTIFY_TIMEOUT_S) -> None:
+                 timeout_s: float = IDENTIFY_TIMEOUT_S, part: Any = None) -> None:
+        self.limits, self.stream_fps = stream_profile(part)  # first: a part too small refuses before anything is held
         super().__init__(name)
         self.serial = serial
         self.env = env if env is not None else Environment()
@@ -332,9 +392,10 @@ class IdleRealSenseCamera(PartBase):
                     if getattr(options, name) is not None}, **STREAM_TIERS}
         streaming = self.stream is not None
         return replace(options, color_enabled=streaming, depth_enabled=streaming and bool(self.stream.depth),
-                       frame_rate=float(STREAM_FPS) if streaming else None,
+                       frame_rate=float(self.stream_fps) if streaming else None,
                        header=replace(options.header, stamp=time.time(),
-                                      meta={**options.header.meta, "apply": json.dumps(tiers)}))
+                                      meta={**options.header.meta, "part.id": self.limits.part_id,
+                                            **self.limits.meta(), "apply": json.dumps(tiers)}))
 
     def _read_options(self, camera: Any) -> dict[str, float]:
         from .device import open_device
@@ -409,7 +470,8 @@ class IdleRealSenseCamera(PartBase):
         # WHY never the rack's bus lock (diagnostics.camera_lock): the fdcanusb owner holds that for its whole life, and
         # under it this camera never streamed (2026-12-12)
         with camera_lock(camera, self.env):
-            self.stream = _bounded(lambda: open_stream(self.env.load_sdk(), sdk_serial, depth=depth), SNAPSHOT_TIMEOUT_S)
+            self.stream = _bounded(lambda: open_stream(self.env.load_sdk(), sdk_serial, depth=depth, width=STREAM_WIDTH,
+                                                       height=STREAM_HEIGHT, fps=self.stream_fps), SNAPSHOT_TIMEOUT_S)
 
     def _stop_stream(self) -> None:
         stream, self.stream = self.stream, None
@@ -424,4 +486,4 @@ class IdleRealSenseCamera(PartBase):
 
 
 __all__ = ["CameraUnavailable", "IdleRealSenseCamera", "LiveStream", "from_device", "idle_frame", "idle_settings",
-           "open_stream"]
+           "load_part", "open_stream", "stream_profile"]
