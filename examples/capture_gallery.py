@@ -267,7 +267,7 @@ def run_camera(name: str, sensor) -> dict:
 
 
 def render_html(columns: list[dict], suite_note: str) -> str:
-    e = html.escape
+    escape = html.escape
     parts: list[str] = []
     parts.append(
         "<style>"
@@ -293,17 +293,17 @@ def render_html(columns: list[dict], suite_note: str) -> str:
     parts.append("<h1>Intel RGBD sensor — real D435 vs digital twin</h1>")
     identity_bits = []
     for column in columns:
-        d = column["description"]
-        extra = f", fw {e(str(d.firmware))}, USB {e(str(d.usb_type))}" if d.firmware else ""
+        description = column["description"]
+        extra = f", fw {escape(str(description.firmware))}, USB {escape(str(description.usb_type))}" if description.firmware else ""
         identity_bits.append(
-            f"<b>{e(column['name'])}</b>: {e(d.kind)} <code>{e(d.serial)}</code>{extra}, "
+            f"<b>{escape(column['name'])}</b>: {escape(description.kind)} <code>{escape(description.serial)}</code>{extra}, "
             f"measured {column['fps']:.1f} fps at configured 30"
         )
     stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     parts.append(
         f"<p class='sub'>{' &nbsp;·&nbsp; '.join(identity_bits)}</p>"
         f"<p class='sub'>One <code>RgbdConfig</code> drives both backends; every sweep "
-        f"changes exactly one control. {e(suite_note)} Generated {stamp} by "
+        f"changes exactly one control. {escape(suite_note)} Generated {stamp} by "
         f"<code>examples/capture_gallery.py</code>.</p>"
     )
 
@@ -316,25 +316,25 @@ def render_html(columns: list[dict], suite_note: str) -> str:
     for column in columns:
         parts.append(
             f"<td><img src='{column['live']}' alt='live'>"
-            f"<div class='cap'>{e(column['name'])} — live</div></td>"
+            f"<div class='cap'>{escape(column['name'])} — live</div></td>"
         )
     parts.append("</tr></table></div>")
 
     for sweep in SWEEPS:
-        parts.append(f"<h2>{e(sweep.title)}</h2>")
-        parts.append(f"<p class='hint'>{e(sweep.what_to_look_for)}</p>")
+        parts.append(f"<h2>{escape(sweep.title)}</h2>")
+        parts.append(f"<p class='hint'>{escape(sweep.what_to_look_for)}</p>")
         parts.append("<div class='wrap'><table class='cells'>")
         for column in columns:
             cells = column["sweeps"][sweep.title]
-            parts.append(f"<tr><td class='rowlab'>{e(column['name'])}</td>")
+            parts.append(f"<tr><td class='rowlab'>{escape(column['name'])}</td>")
             for cell in cells:
-                caption = f"{e(sweep.title.split(' (')[0].split(':')[-1].strip())} " \
-                          f"{e(cell['label'])} — luma {cell['luma']:.3f}"
+                caption = f"{escape(sweep.title.split(' (')[0].split(':')[-1].strip())} " \
+                          f"{escape(cell['label'])} — luma {cell['luma']:.3f}"
                 parts.append(f"<td><img src='{cell['rgb']}' alt=''>"
                              f"<div class='cap'>{caption}</div></td>")
             parts.append("</tr>")
             if any(cell["depth"] for cell in cells):
-                parts.append(f"<tr><td class='rowlab'>{e(column['name'])} depth</td>")
+                parts.append(f"<tr><td class='rowlab'>{escape(column['name'])} depth</td>")
                 for cell in cells:
                     parts.append(
                         f"<td><img src='{cell['depth']}' alt=''>"
@@ -351,14 +351,14 @@ def render_html(columns: list[dict], suite_note: str) -> str:
     )
     parts.append("<div class='wrap'><table><tr><th>option</th><th>requested</th>")
     for column in columns:
-        parts.append(f"<th>{e(column['name'])} read-back</th>")
+        parts.append(f"<th>{escape(column['name'])} read-back</th>")
     parts.append("</tr>")
     for index, (field, requested, _) in enumerate(columns[0]["verify"]):
-        parts.append(f"<tr><td><code>{e(field)}</code></td><td>{e(str(requested))}</td>")
+        parts.append(f"<tr><td><code>{escape(field)}</code></td><td>{escape(str(requested))}</td>")
         for column in columns:
             observed = column["verify"][index][2]
             match = "ok" if observed == requested else "bad"
-            parts.append(f"<td class='{match}'>{e(str(observed))}</td>")
+            parts.append(f"<td class='{match}'>{escape(str(observed))}</td>")
         parts.append("</tr>")
     parts.append("</table></div>")
     return "".join(parts)
@@ -387,7 +387,7 @@ def main() -> int:
     index.write_text(render_html(columns, suite_note), encoding="utf-8")
     print(f"gallery: {index}")
     for column in columns:
-        mismatches = [v for v in column["verify"] if v[1] != v[2]]
+        mismatches = [row for row in column["verify"] if row[1] != row[2]]
         status = "all match" if not mismatches else f"MISMATCH {mismatches}"
         print(f"  {column['name']}: fps {column['fps']:.1f}, read-back {status}")
     return 0

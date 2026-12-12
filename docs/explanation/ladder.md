@@ -2,6 +2,11 @@
 
 Where this driver stands, rung by rung. Moved here from the README (Zach, 2026-12-11: "really slim it down... most of the stuff should be in the documentation"). The docs home includes the marked section.
 
+```mermaid
+flowchart LR
+  D0[D0 vendor only<br/>pyrealsense2 alone] --> D1[D1 our driver<br/>vs rs-enumerate-devices] --> D2[D2 firmware twin<br/>replays a recorded session] --> D3[D3 like_keras component<br/>conformance suite] --> D3b[D3b inner seam<br/>camera_model rulers] --> D4[D4 RobotDx<br/>every tab fills]
+```
+
 <!-- --8<-- [start:ladder] -->
 Each rung's oracle is never this package's own code. Order from Zach's daily note, 2026-12-10 ("So we build this first
 as robotdx builds ontop of that").

@@ -49,6 +49,17 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
+  # WHY its own job that the deploy does not wait for: a package that left the standard shows a red check on the
+  # commit, but its site still ships. --pinned holds it to the template version it records (.copier-answers.yml), so a
+  # template change never turns every package red at once; `copier update` moves it to the next version.
+  # PS303 is the "Package graph" step above; PS402 (GitHub About link) needs a signed-in gh.
+  standard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Package standard
+        run: uvx --from git+https://github.com/zacharyyamaoka/package_template package-standard --pinned --ignore PS303,PS402 .
   deploy:
     needs: build
     runs-on: ubuntu-24.04

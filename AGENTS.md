@@ -33,6 +33,11 @@ template changes). Its shape is the contract between packages, so keep it:
   - How-to pages: a screenshot or diagram of the result beside the steps. Every picture shows the REAL thing (a
     captured run, real output); never a mock-up presented as the product.
 - **Reports** (HTML about work done) go in reports/, never docs/.
+- **Check the shape before landing:** `uvx --from git+https://github.com/zacharyyamaoka/package_template package-standard`
+  lints this repo against the newest template (`--pinned`: against the version it records; CI runs that). Each failure
+  says how to fix it. A deliberate exception goes in pyproject.toml `[tool.repo-review] ignore = ["PSnnn"]` with a WHY.
+  The PD checks are Zach's docs preferences (a picture first, degrees, syntax-highlighted code, domain names, no
+  template placeholders left); `--select PD --build` also runs `mkdocs build --strict`. Run them before calling docs done.
 
 Run: `uv run --project . --group dev pytest -q tests` · docs: `uv run --project . --group docs mkdocs serve`
 

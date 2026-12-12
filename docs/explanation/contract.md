@@ -3,6 +3,13 @@
 What goes in, what comes out, and what it refuses. Anything a caller may rely on is written here; anything not
 written here may change.
 
+```mermaid
+flowchart LR
+  given([RealsenseConfig<br/>conf_set option, value]) --> driver[driver_realsense<br/>RealSenseCamera or FirmwareTwin]
+  driver --> frame([RgbdFrame: rgb uint8 + depth_m float32 metres<br/>read_back, conf_get, conf_options])
+  driver -.-> refused{{refuses: SensorNotStartedError, OptionOutOfRangeError,<br/>OptionReadOnlyError, OptionNotSupportedError, OptionAmbiguousError}}
+```
+
 ## In
 
 - `RealsenseConfig` (the same class as `RgbdConfig`): colour + depth stream shapes and every modelled option, in the
