@@ -3,8 +3,12 @@
 This repo follows Zach's package standard (github.com/zacharyyamaoka/package_template; `uvx copier update --trust` pulls
 template changes). Its shape is the contract between packages, so keep it:
 
-- **README is the map, docs/ is the content.** README sections between `--8<-- [start:x]` / `[end:x]` markers are
-  included into the docs home verbatim; write them once, in the README. Everything deeper goes in docs/.
+- **README is the cover page, docs/ is the content** (Zach, 2026-12-11: "really slim it down... most of the stuff
+  should be in the documentation"). The README holds exactly: title, hero (`docs/assets/hero.png`, the first gallery
+  example's first figure, refreshed by every docs build: commit it), the one-line summary, the links row, `## Quick
+  start`, `## Built on`, `## Used by`, `MIT`. Scope, the docs map, decisions live in docs/.
+  README sections between `--8<-- [start:x]` / `[end:x]` markers are included into the docs home verbatim; write
+  them once, in the README.
 - **docs/ has four kinds** (Diátaxis): tutorial/ (learning, simple → complex), how-to/ (one goal each), reference/
   (generated from docstrings — write docstrings, not pages), explanation/ (contract.md, why). Decisions are
   docs/peps/NNNN-slug.md, shown under the Explanation tab (see the "Record decisions" block below). Plus the gallery,
@@ -12,7 +16,8 @@ template changes). Its shape is the contract between packages, so keep it:
 - **One language, so its files sit at the root:** src/, tests/, examples/, pyproject.toml. A second language
   (`copier update`, answer `languages` again) moves Python into python/ beside js/ or cpp/.
 - **package.toml holds facts about this package only.** Built on is generated from it; Used by is generated from the
-  other packages' built_on (`python3 tools/package_graph.py --write --roots ~`). Never hand-edit either table.
+  other packages' built_on and from every pyproject.toml that depends on this distribution
+  (`python3 tools/package_graph.py --write --roots ~`). Never hand-edit either section.
 - **Show, don't tell** (Zach, 2026-12-10: "A picture is worth 1000 words, wherever possible include diagrams,
   videos, images"). Every docs page that explains something leads with a picture of it:
   - **Home:** a hero that says at a glance what this is: a short muted looping video (or GIF) of the real thing
@@ -21,12 +26,36 @@ template changes). Its shape is the contract between packages, so keep it:
     it true. It is also the home hero until a video replaces it.
   - **explanation/domain-model.md:** generated from the code (types, fields, functions as pseudocode + a block
     diagram). Add a few lines on what the types mean; never hand-copy the types.
-  - **Gallery examples** that make something visual should show it (a figure, an image), not only print text.
+  - **Every gallery example draws a picture of its real result** (the package's own image output, or a matplotlib
+    figure of the real values it printed; 16:10, large text, so it reads as a card). One that only prints fails
+    `mkdocs build --strict` (tools/mkdocs_hooks/gallery_cards.py names it). Look at gallery/ as a reader would
+    before calling docs done: every card a sensible picture, titles readable.
   - How-to pages: a screenshot or diagram of the result beside the steps. Every picture shows the REAL thing (a
     captured run, real output); never a mock-up presented as the product.
 - **Reports** (HTML about work done) go in reports/, never docs/.
 
 Run: `uv run --project . --group dev pytest -q tests` · docs: `uv run --project . --group docs mkdocs serve`
+
+## Docs: rendered view first, the real source one click away
+
+When a docs page renders something that is defined in code (a dataclass's fields as a table, a model's equation, a
+contract's port diagram), show it in MkDocs Material content tabs:
+
+- **First tab: the rendered view** (`=== "Table"`, `=== "Equation"`, `=== "Diagram"`). **Then `=== "Source"`** with the
+  exact lines of the file, pulled in at build time by `pymdownx.snippets` (`--8<-- "src/pkg/file.py:FIRST:LAST"`
+  inside a fenced block with `title=` and `linenums=`). Never a hand-typed or reformatted copy of the code.
+- Turn on `pymdownx.tabbed` (`alternate_style: true`) and the theme feature `content.tabs.link`. Then choosing Source
+  once switches every block on every page, and the choice is remembered.
+- Never put a heading inside a tab, because Material's table of contents cannot see it. Tabs wrap blocks that sit
+  under a heading.
+- Where it helps, give each table row a link to the line that defines it on GitHub
+  (`…/blob/main/<path>#L<n>`), for example a `source` column holding `L42`.
+- Pages written by a generator compute these line ranges from the code (`ast` / `inspect`), so the
+  generated-docs-are-current test catches drift.
+
+WHY (Zach, 2026-12-10): picked from five options ("lets do the tabs and where appropriate and helpful you can also add
+source link on the rows"). Reference implementation: robot_models `tools/make_type_docs.py` (`tabs`, `snippet`,
+`source_links`), live at https://zacharyyamaoka.github.io/robot_models/reference/types/bldc_motor/.
 
 <!-- decisions:begin -->
 ## Record decisions

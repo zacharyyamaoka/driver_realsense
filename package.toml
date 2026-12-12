@@ -25,10 +25,10 @@ kind = "stock"
 for = "the real camera (pinned 2.58.3.10794)"
 
 [[built_on]]
-name = "robot_models"
+name = "robot-models-lib"
 url = "https://github.com/zacharyyamaoka/robot_models"
 kind = "ours"
-for = "the twin's physics behind the CAMERA_MODEL inner seam (PinholeCameraModel, Scene, MujocoWorld) and the CAMERA_RGBD outside"
+for = "the twin's physics behind the CAMERA_MODEL inner seam (PinholeCameraModel, Scene, MujocoWorld)"
 
 [[built_on]]
 name = "mujoco"
@@ -47,3 +47,27 @@ name = "numpy"
 url = "https://numpy.org/"
 kind = "stock"
 for = "frames and the ISP model"
+
+[[built_on]]
+name = "robot-msgs"
+url = "https://github.com/zacharyyamaoka/robot_msgs"
+kind = "ours"
+for = "CameraSettings, CameraConfig, Image, DeviceAddress: the part's messages and discovery"
+
+[[built_on]]
+name = "robot-drivers"
+url = "https://github.com/zacharyyamaoka/robot_drivers"
+kind = "ours"
+for = "the CAMERA_RGBD outside, the shared driver contract and rulers, and the plugged-camera deployment"
+
+[[built_on]]
+name = "like_keras"
+url = "https://github.com/zacharyyamaoka/like_keras"
+kind = "ours"
+for = "rung D3 (dev only): the part as a like_keras component"
+
+[[built_on]]
+name = "robot-components"
+url = "https://github.com/zacharyyamaoka/robot_components"
+kind = "ours"
+for = "rung D3 (dev only): the part inside its typed component on the standard robot ports"

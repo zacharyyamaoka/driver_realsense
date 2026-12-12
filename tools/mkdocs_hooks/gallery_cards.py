@@ -3,7 +3,7 @@
 1. Every example must draw a picture. An example page whose output has no figure gets a build WARNING (so
    `mkdocs build --strict` fails) naming the example — its gallery card would otherwise show mkdocs-gallery's
    placeholder blobs.
-2. Thumbnails are excluded from pan & zoom (class `pz-ignore`, which mkdocs-panzoom-plugin skips): a card is a link,
+2. Thumbnails are excluded from pan & zoom (class `pz-ignore`, which mkdocs-panzoom-plugin and mkdocs-glightbox's skip_classes skip): a card is a link,
    not a diagram, and the zoom hint text covered the card titles.
 
 WHY (Zach, /rate bad 2026-12-10: "please ensure that all the gallery thumbnails show something sensible"): text-only

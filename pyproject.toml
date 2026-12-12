@@ -65,6 +65,8 @@ docs = [
     "mkdocs-material>=9.7,<10",
     "mkdocstrings[python]>=0.29",
     "mkdocs-gallery>=0.10",
+    "mkdocs-panzoom-plugin>=0.5",  # full screen on diagrams
+    "mkdocs-glightbox>=0.4",   # click an image: lightbox modal with zoom
     "matplotlib>=3.9",         # gallery examples draw their result (every card needs a picture)
     "pillow>=11",              # mkdocs-gallery makes the card thumbnails with it
 ]

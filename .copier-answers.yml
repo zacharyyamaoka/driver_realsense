@@ -1,7 +1,8 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: 8f04142
+_commit: 2fb92ea
 _src_path: /home/bam/package_template
 author: Zach Yamaoka
+kind: library
 languages:
 - python
 module: driver_realsense
