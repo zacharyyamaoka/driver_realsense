@@ -22,10 +22,24 @@ jobs:
           python-version: "3.13"
       - name: Package graph
         run: python3 tools/package_graph.py --check
+      # WHY two routes (2026-12-12): `uv run` resolves [tool.uv.sources], and a package whose dependencies are local
+      # checkouts (/home/bam/robot_msgs …, not on PyPI) has no such path on a runner ("Distribution not found"). Such a
+      # package lists those dependencies as git URLs in ci-git-deps.txt (one requirement per line); they are installed
+      # first and the package after them, both with --no-sources, as its test.yml does. Without the file: uv sync.
+      - name: Install
+        working-directory: .
+        run: |
+          if [ -f ci-git-deps.txt ]; then
+            uv venv
+            uv pip install --no-sources -r ci-git-deps.txt
+            uv pip install --no-sources --group dev --group docs -e .
+          else
+            uv sync --group dev --group docs
+          fi
       - name: Tests
-        run: uv run --project . --group dev pytest -q tests || echo "pytest exited $?"
+        run: .venv/bin/pytest -q tests || echo "pytest exited $?"
       - name: Docs
-        run: uv run --project . --group docs mkdocs build --strict
+        run: .venv/bin/mkdocs build --strict
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
