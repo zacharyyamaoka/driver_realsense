@@ -125,7 +125,9 @@ def test_robot_driver_toml_declares_the_contract_and_the_owner_free_utilities():
     driver = tomllib.loads((ROOT / "robot-driver.toml").read_text())["driver"][0]
     assert driver["match"] and {match.get("contract") for match in driver["match"]} == {"camera/rgbd"}
     utilities = {utility["name"]: utility for utility in driver.get("utility", [])}
-    assert set(utilities) == set(UTILITIES)
+    # WHY reboot is not declared (robot_drivers 81fab61, PEP 0016): "reboot" is now a standard contract utility, and the
+    # registry refuses a standard name in robot-driver.toml; driver_realsense.ownerless still runs it from the CLI
+    assert set(utilities) == set(UTILITIES) - {"reboot"}
     for name, utility in utilities.items():
         assert utility["side_effect"] == UTILITIES[name]
         assert (utility["needs_owner"], utility["exclusive"]) == (False, True)

@@ -208,7 +208,7 @@ part = "driver_realsense:from_device"
 
 # The owner-free utilities RobotDx offers on this camera (RobotDx build contract v1; robot_drivers PEP 0007). Each is
 # the diagnostics plugin's action of the same name, run by driver_realsense.ownerless with the camera free of any owner
-# (exclusive: a streaming owner holds its nodes). WHY not check_comms / reset / identify: those come from the
+# (exclusive: a streaming owner holds its nodes). WHY not check_comms / reboot / identify: those come from the
 # camera/rgbd contract itself; open_console stays out, it is interactive and cannot print one JSON line.
 [[driver.utility]]
 name = "update_firmware"
@@ -224,15 +224,6 @@ name = "calibrate"
 title = "Run on-chip calibration"
 summary = "the SDK's on-chip self-calibration; the stored calibration is rewritten only when it improves a poor one"
 side_effect = "changes"
-needs_owner = false
-exclusive = true
-module = "driver_realsense.ownerless"
-
-[[driver.utility]]
-name = "reboot"
-title = "Reboot"
-summary = "hardware reset: the camera drops off USB for about 3 s and every option returns to its firmware default"
-side_effect = "interrupts"
 needs_owner = false
 exclusive = true
 module = "driver_realsense.ownerless"
